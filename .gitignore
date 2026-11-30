@@ -1,0 +1,29 @@
+# Secrets & runtime data
+.env
+.env.*
+!.env.example
+data/
+*.session
+*.session-journal
+*.sqlite
+*.db
+*.db-wal
+*.db-shm
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/

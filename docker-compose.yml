@@ -1,0 +1,16 @@
+services:
+  teleharvest:
+    build: .
+    container_name: teleharvest
+    restart: unless-stopped
+    # Safe default: bound strictly to host loopback (127.0.0.1).
+    # Before exposing on 0.0.0.0 or a public interface, set a strong API_TOKEN in .env!
+    ports:
+      - "127.0.0.1:8765:8765"
+    env_file:
+      - .env
+    environment:
+      # Forwards API_TOKEN from host shell if exported; otherwise falls back to .env
+      - API_TOKEN
+    volumes:
+      - ./data:/app/data
