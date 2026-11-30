@@ -39,7 +39,7 @@ start.bat
 uv run tgscrape start
 ```
 The dashboard includes:
-- **Simple Mode (6 essential tabs)** by default + **Pro Mode (all 12 tabs)** toggle.
+- **Simple view (6 essential sections)** by default, with a **Full** toggle for all 12 sections.
 - **Turkish / English (`TR` / `EN`)** live language switcher.
 - **Smart Link Inspector Home**: Paste `@durov` or any `t.me/` URL -> auto-detects accountless vs. 60-second QR login flow + 1-click presets (`Last 100`, `Last 500 + Media`).
 - **1-Click "Connect AI Agent (MCP)" Modal** right in the sidebar to copy Claude Code / Cursor / Antigravity / `uvx` setup snippets.
@@ -165,11 +165,22 @@ uv run tgscrape serve --host 127.0.0.1 --port 8765
 
 ---
 
+## Adding your Telegram and Gemini keys
+
+You don't need to edit `.env` for either key; both have a single paste box in the dashboard.
+
+- **Telegram app (needed only for groups, private channels and members):** open *Telegram accounts*, press *Add account*, then open [my.telegram.org/apps](https://my.telegram.org/apps), select everything on the page and paste it. `api_id` and `api_hash` are extracted, checked with Telegram (no SMS is sent) and saved once. Every later account only needs a phone number or QR scan. The CLI does the same: `tgscrape auth add` asks you to paste the page the first time.
+- **Gemini key (summaries, labelling, translation, OCR, transcription):** open *AI tools*, follow the link to [Google AI Studio](https://aistudio.google.com/apikey), create a key and paste it. It is checked with one free call and saved.
+
+`TG_API_ID` / `TG_API_HASH` and `GEMINI_API_KEY` in `.env` still work as defaults.
+
+---
+
 ## Environment Variables (`.env.example`)
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `TG_API_ID` / `TG_API_HASH` | *(optional)* | Default Telegram API credentials from [my.telegram.org/apps](https://my.telegram.org/apps) |
+| `TG_API_ID` / `TG_API_HASH` | *(optional)* | Default Telegram app for every account (or paste it once in the dashboard) |
 | `HOST` / `PORT` | `127.0.0.1` / `8765` | Web Dashboard bind address |
 | `API_TOKEN` | *(empty)* | Enables Bearer auth on `/api/*` & `/ws` (**required** when binding non-localhost / Docker) |
 | `CORS_ORIGINS` | localhost ports | Comma-separated allowed browser origins |

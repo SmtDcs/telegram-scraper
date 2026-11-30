@@ -7,6 +7,7 @@ import base64
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -477,9 +478,22 @@ class AIEngine:
             config={"mime_type": mime_type} if mime_type else None,
         )
         try:
+            # Large uploads are processed asynchronously; the URI is only usable once ACTIVE.
+            deadline = time.monotonic() + 60.0
+            while "PROCESSING" in str(getattr(uploaded, "state", "") or "") and time.monotonic() < deadline:
+                time.sleep(1.0)
+                uploaded = client.files.get(name=uploaded.name)
+            state = str(getattr(uploaded, "state", "") or "")
+            if "FAILED" in state or "PROCESSING" in state:
+                raise RuntimeError(f"Gemini file upload not ready (state={state})")
+            effective_mime = getattr(uploaded, "mime_type", None) or mime_type or "audio/ogg"
+            content_type = "video" if effective_mime.startswith("video/") else "audio"
             interaction = client.interactions.create(
                 model="gemini-3.5-transcribe",
-                input=[uploaded],
+                input=[
+                    {"type": content_type, "uri": uploaded.uri, "mime_type": effective_mime},
+                    {"type": "text", "text": "Transcribe this recording verbatim. Output only the transcript."},
+                ],
                 store=False,
             )
             return (interaction.output_text or "").strip()

@@ -1,23 +1,21 @@
 import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
-  Clock,
   Copy,
   Download,
-  KeyRound,
   Phone,
   Plug,
   Plus,
   QrCode,
   Settings2,
-  ShieldAlert,
   ShieldCheck,
   Trash2,
   Unplug,
   Upload,
   Wifi,
 } from "lucide-react";
-import { AccountItem, apiFetch } from "../api";
+import { AccountItem, apiFetch, SetupInfo } from "../api";
+import { TelegramAppSetup } from "../components/CredentialSetup";
 
 interface Props {
   notify: (msg: string, tone?: "ok" | "err") => void;
@@ -39,6 +37,7 @@ function formatCountdown(iso?: string | null, nowMs?: number): string | null {
 
 export default function AccountsPage({ notify }: Props) {
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
+  const [tgApp, setTgApp] = useState<SetupInfo["telegram_app"] | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({ name: "", api_id: "", api_hash: "", phone: "", proxy_url: "", is_default: true });
@@ -86,7 +85,12 @@ export default function AccountsPage({ notify }: Props) {
 
   const load = async () => {
     try {
-      setAccounts(await apiFetch<AccountItem[]>("/api/accounts"));
+      const [accs, setup] = await Promise.all([
+        apiFetch<AccountItem[]>("/api/accounts"),
+        apiFetch<SetupInfo>("/api/setup/info").catch(() => null),
+      ]);
+      setAccounts(accs);
+      setTgApp(setup?.telegram_app ?? null);
     } catch (e: any) {
       notify(e.message, "err");
     }
@@ -125,10 +129,10 @@ export default function AccountsPage({ notify }: Props) {
             : null
         );
         if (st.status === "authorized") {
-          notify(`${qrModal.acc.name} QR ile yetkilendirildi!`);
+          notify(`${qrModal.acc.name} QR kodla bağlandı.`);
           load();
         } else if (st.status === "error" && st.error) {
-          notify(`QR hatası: ${st.error}`, "err");
+          notify(`QR kodla giriş başarısız: ${st.error}`, "err");
         }
       } catch {
         // ignore transient
@@ -139,7 +143,7 @@ export default function AccountsPage({ notify }: Props) {
 
   const testProxyUrl = async (url: string) => {
     if (!url.trim()) {
-      notify("Test etmek için önce bir Proxy URL girin.", "err");
+      notify("Test etmek için önce bir proxy adresi gir.", "err");
       return;
     }
     setTestingProxy(true);
@@ -155,8 +159,8 @@ export default function AccountsPage({ notify }: Props) {
       setProxyTestRes(res);
       notify(
         res.ok
-          ? `Proxy başarılı${res.latency_ms != null ? ` (${res.latency_ms} ms)` : ""}`
-          : `Proxy hatası: ${res.detail || "Bağlanılamadı"}`,
+          ? `Proxy çalışıyor${res.latency_ms != null ? ` (${res.latency_ms} ms)` : ""}`
+          : `Proxy çalışmıyor: ${res.detail || "bağlanılamadı"}`,
         res.ok ? "ok" : "err"
       );
     } catch (e: any) {
@@ -173,11 +177,13 @@ export default function AccountsPage({ notify }: Props) {
       await apiFetch("/api/accounts", {
         method: "POST",
         body: JSON.stringify({
-          ...form,
-          api_id: Number(form.api_id),
+          name: form.name.trim() || `hesap-${accounts.length + 1}`,
+          phone: form.phone,
+          proxy_url: form.proxy_url,
+          is_default: form.is_default || accounts.length === 0,
         }),
       });
-      notify("Hesap oluşturuldu. Şimdi Telefon veya QR ile giriş yap.");
+      notify("Hesap eklendi. Şimdi telefonla veya QR kodla giriş yap.");
       setShowAdd(false);
       setForm({ name: "", api_id: "", api_hash: "", phone: "", proxy_url: "", is_default: false });
       setProxyTestRes(null);
@@ -193,15 +199,13 @@ export default function AccountsPage({ notify }: Props) {
       await apiFetch("/api/accounts/import-string", {
         method: "POST",
         body: JSON.stringify({
-          name: importForm.name.trim(),
-          api_id: Number(importForm.api_id),
-          api_hash: importForm.api_hash.trim(),
+          name: importForm.name.trim() || `hesap-${accounts.length + 1}`,
           session_string: importForm.session_string.trim(),
           proxy_url: importForm.proxy_url.trim(),
           is_default: importForm.is_default,
         }),
       });
-      notify("StringSession hesabı içe aktarıldı! Şimdi 'Bağlan' ile etkinleştirebilirsin.");
+      notify("StringSession içe aktarıldı. Hesabı kullanmak için Bağlan'a bas.");
       setShowImport(false);
       setImportForm({ name: "", api_id: "", api_hash: "", session_string: "", proxy_url: "", is_default: false });
       load();
@@ -216,9 +220,9 @@ export default function AccountsPage({ notify }: Props) {
       setExportModal({ acc, value: res.session_string });
       try {
         await navigator.clipboard.writeText(res.session_string);
-        notify("StringSession panoya kopyalandı!");
+        notify("StringSession panoya kopyalandı.");
       } catch {
-        notify("StringSession hazır — aşağıdan kopyalayabilirsin.");
+        notify("StringSession hazır. Aşağıdan kopyalayabilirsin.");
       }
     } catch (err: any) {
       notify(err.message, "err");
@@ -258,7 +262,7 @@ export default function AccountsPage({ notify }: Props) {
         method: "PATCH",
         body: JSON.stringify({ clear_quarantine: true }),
       });
-      notify(`${acc.name} için karantina/bekleme durumu kaldırıldı.`);
+      notify(`${acc.name} için karantina ve bekleme durumu kaldırıldı.`);
       load();
     } catch (err: any) {
       notify(err.message, "err");
@@ -273,7 +277,7 @@ export default function AccountsPage({ notify }: Props) {
         body: JSON.stringify({ phone: phoneInput }),
       });
       if (res.status === "authorized") {
-        notify("Hesap zaten yetkilendirilmiş!");
+        notify("Hesap zaten giriş yapmış.");
         setPhoneModal(null);
         load();
       } else {
@@ -294,7 +298,7 @@ export default function AccountsPage({ notify }: Props) {
       });
       if (res.status === "needs_password") {
         setNeeds2fa(true);
-        notify("2FA bulut parolası gerekli.");
+        notify("İki adımlı doğrulama parolası gerekli.");
       } else if (res.status === "authorized") {
         notify(res.message);
         setPhoneModal(null);
@@ -304,7 +308,7 @@ export default function AccountsPage({ notify }: Props) {
         setPasswordInput("");
         load();
       } else {
-        notify(res.message || "Doğrulama başarısız", "err");
+        notify(res.message || "Kod doğrulanamadı. Kodu kontrol edip tekrar dene.", "err");
       }
     } catch (err: any) {
       notify(err.message, "err");
@@ -315,7 +319,7 @@ export default function AccountsPage({ notify }: Props) {
     try {
       const res = await apiFetch<any>(`/api/accounts/${acc.id}/auth/qr/start`, { method: "POST" });
       if (res.status === "authorized") {
-        notify("Hesap zaten bağlı!");
+        notify("Hesap zaten bağlı.");
         load();
         return;
       }
@@ -333,7 +337,7 @@ export default function AccountsPage({ notify }: Props) {
         body: JSON.stringify({ password: qrPass }),
       });
       if (res.status === "authorized") {
-        notify("2FA tamamlandı, hesap bağlandı!");
+        notify("Doğrulama tamamlandı, hesap bağlandı.");
         setQrModal(null);
         setQrPass("");
         load();
@@ -346,16 +350,11 @@ export default function AccountsPage({ notify }: Props) {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-white">Telegram MTProto Hesapları</h2>
-          <p className="text-sm text-slate-400">
-            API anahtarlarını{" "}
-            <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer" className="text-sky-400 underline">
-              my.telegram.org/apps
-            </a>{" "}
-            adresinden alabilirsin. Çoklu hesap, SOCKS5/HTTP/MTProxy, StringSession ve QR/OTP/2FA desteklenir.
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="max-w-2xl">
+          <p className="text-[15px] text-slate-400 leading-relaxed">
+            Gruplar, gizli kanallar ve üye listeleri için bir Telegram hesabı bağla. Açık kanallar hesapsız da arşivlenir.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -364,9 +363,9 @@ export default function AccountsPage({ notify }: Props) {
               setShowImport(true);
               setProxyTestRes(null);
             }}
-            className="inline-flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm px-4 py-2.5 rounded-xl cursor-pointer"
+            className="inline-flex items-center gap-2 border border-slate-700 hover:bg-slate-800 text-slate-200 font-medium text-sm px-4 py-2.5 rounded-xl cursor-pointer"
           >
-            <Upload className="w-4 h-4 text-sky-400" /> StringSession İçe Aktar
+            <Upload className="w-4 h-4" /> StringSession içe aktar
           </button>
           <button
             onClick={() => {
@@ -375,17 +374,30 @@ export default function AccountsPage({ notify }: Props) {
             }}
             className="inline-flex items-center gap-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-4 py-2.5 rounded-xl cursor-pointer"
           >
-            <Plus className="w-4 h-4" /> Yeni Hesap Ekle
+            <Plus className="w-4 h-4" /> Hesap ekle
           </button>
         </div>
       </div>
 
-      {showAdd && (
-        <form onSubmit={handleCreate} className="rounded-2xl border border-slate-800 bg-slate-900 p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+      {tgApp?.configured && !showAdd && (
+        <TelegramAppSetup configured apiId={tgApp.api_id} onSaved={load} notify={notify} />
+      )}
+
+      {(showAdd || showImport) && !tgApp?.configured && (
+        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 max-w-3xl">
+          <h3 className="text-lg font-semibold text-white">Önce Telegram uygulamanı kaydet</h3>
+          <p className="mt-1 mb-4 text-sm text-slate-400">
+            Telegram, hesap bağlayan her araçtan bir uygulama kimliği ister. Bunu bir kez yaparsın; sonraki hesaplarda sorulmaz.
+          </p>
+          <TelegramAppSetup configured={false} onSaved={load} notify={notify} />
+        </section>
+      )}
+
+      {showAdd && tgApp?.configured && (
+        <form onSubmit={handleCreate} className="rounded-2xl border border-slate-800 bg-slate-900 p-5 grid grid-cols-1 md:grid-cols-2 gap-4 max-w-3xl">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Hesap Etiketi *</label>
+            <label className="block text-xs text-slate-400 mb-1">Hesap adı (isteğe bağlı)</label>
             <input
-              required
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder="ana-hesap"
@@ -393,29 +405,7 @@ export default function AccountsPage({ notify }: Props) {
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">api_id *</label>
-            <input
-              required
-              type="number"
-              value={form.api_id}
-              onChange={(e) => setForm({ ...form, api_id: e.target.value })}
-              placeholder="12345678"
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">api_hash *</label>
-            <input
-              required
-              type="password"
-              value={form.api_hash}
-              onChange={(e) => setForm({ ...form, api_hash: e.target.value })}
-              placeholder="32 karakterlik api_hash"
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Telefon (opsiyonel, QR için boş bırak)</label>
+            <label className="block text-xs text-slate-400 mb-1">Telefon (isteğe bağlı; QR kodla girecekseniz boş bırak)</label>
             <input
               value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
@@ -424,12 +414,12 @@ export default function AccountsPage({ notify }: Props) {
             />
           </div>
           <div className="md:col-span-2">
-            <label className="block text-xs text-slate-400 mb-1">Proxy URL (opsiyonel)</label>
+            <label className="block text-xs text-slate-400 mb-1">Proxy adresi (isteğe bağlı)</label>
             <div className="flex gap-2">
               <input
                 value={form.proxy_url}
                 onChange={(e) => setForm({ ...form, proxy_url: e.target.value })}
-                placeholder="socks5://user:pass@host:1080 veya mtproto://host:443?secret=..."
+                placeholder="socks5://kullanici:parola@sunucu:1080 veya mtproto://sunucu:443?secret=..."
                 className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
               />
               <button
@@ -438,14 +428,14 @@ export default function AccountsPage({ notify }: Props) {
                 onClick={() => testProxyUrl(form.proxy_url)}
                 className="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-xl cursor-pointer disabled:opacity-40"
               >
-                <Wifi className="w-3.5 h-3.5 text-emerald-400" /> {testingProxy ? "Test..." : "Proxy Test Et"}
+                <Wifi className="w-3.5 h-3.5 text-emerald-400" /> {testingProxy ? "Test ediliyor" : "Proxy’yi test et"}
               </button>
             </div>
             {proxyTestRes && (
               <div className={`text-xs mt-1.5 ${proxyTestRes.ok ? "text-emerald-400" : "text-rose-400"}`}>
                 {proxyTestRes.ok
-                  ? `Bağlantı başarılı${proxyTestRes.latency_ms != null ? ` · ${proxyTestRes.latency_ms} ms` : ""}`
-                  : `Başarısız: ${proxyTestRes.detail || "Bilinmeyen hata"}`}
+                  ? `Bağlantı çalışıyor${proxyTestRes.latency_ms != null ? ` · ${proxyTestRes.latency_ms} ms` : ""}`
+                  : `Bağlanılamadı: ${proxyTestRes.detail || "nedeni bilinmiyor"}`}
               </div>
             )}
           </div>
@@ -457,184 +447,176 @@ export default function AccountsPage({ notify }: Props) {
                 onChange={(e) => setForm({ ...form, is_default: e.target.checked })}
                 className="accent-sky-500"
               />
-              Varsayılan hesap olarak ayarla
+              Varsayılan hesap yap
             </label>
             <div className="flex gap-2">
               <button type="button" onClick={() => setShowAdd(false)} className="px-4 py-2 text-sm text-slate-400 hover:text-white cursor-pointer">
-                İptal
+                Vazgeç
               </button>
               <button className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-5 py-2 rounded-xl cursor-pointer">
-                Kaydet
+                Hesabı kaydet
               </button>
             </div>
           </div>
         </form>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <section>
+        {accounts.length > 0 && (
+          <h3 className="text-lg font-semibold text-white mb-1">
+            Bağlı hesaplar <span className="text-slate-500 font-normal">({accounts.length})</span>
+          </h3>
+        )}
         {accounts.length === 0 ? (
-          <div className="lg:col-span-2 rounded-2xl border border-dashed border-slate-800 p-10 text-center text-slate-400">
-            <KeyRound className="w-8 h-8 mx-auto mb-3 text-slate-600" />
-            <p className="text-sm">Henüz MTProto hesabı eklenmedi.</p>
-            <p className="text-xs text-slate-500 mt-1">
-              Özel kanallar, grup üyeleri, yorumlar ve canlı takip için bir hesap ekle. (Sadece herkese açık kanallar için hesap gerekmez.)
+          <div className="border-y border-slate-800 py-10 max-w-2xl">
+            <p className="text-[15px] text-slate-200">Henüz Telegram hesabı eklenmedi.</p>
+            <p className="text-sm text-slate-500 mt-1">
+              Gizli kanallar, grup üyeleri ve canlı izleme için “Hesap ekle” ile başla. Yalnız açık kanalları arşivleyeceksen hesap gerekmez.
             </p>
           </div>
         ) : (
-          accounts.map((acc) => {
-            const countdown = formatCountdown(acc.flood_wait_until, nowMs);
-            const isQuarantined = acc.status === "quarantined";
-            const isFloodWait = acc.status === "flood_wait" || Boolean(countdown);
+          <ul className="divide-y divide-slate-800 border-t border-slate-800">
+            {accounts.map((acc) => {
+              const countdown = formatCountdown(acc.flood_wait_until, nowMs);
+              const isQuarantined = acc.status === "quarantined";
+              const isFloodWait = acc.status === "flood_wait" || Boolean(countdown);
 
-            return (
-              <div
-                key={acc.id}
-                className={`rounded-2xl border p-5 space-y-4 ${
-                  isQuarantined
-                    ? "border-rose-500/40 bg-rose-950/15"
-                    : isFloodWait
-                    ? "border-amber-500/35 bg-amber-950/10"
-                    : "border-slate-800 bg-slate-900/70"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-white text-lg">{acc.name}</span>
-                      {acc.is_default ? (
-                        <span className="text-[10px] uppercase font-bold bg-sky-500/20 text-sky-300 px-2 py-0.5 rounded-full">
-                          Varsayılan
-                        </span>
-                      ) : null}
-                      {isQuarantined && (
-                        <span className="inline-flex items-center gap-1 text-[10px] uppercase font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30 px-2 py-0.5 rounded-full">
-                          <ShieldAlert className="w-3 h-3" /> Karantinada
-                        </span>
+              return (
+                <li key={acc.id} className="py-5 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <span className="font-semibold text-white text-lg">{acc.name}</span>
+                        {acc.is_default ? <span className="text-sm text-sky-400">Varsayılan</span> : null}
+                        {isQuarantined && (
+                          <span className="inline-flex items-center gap-1 text-sm text-rose-400">
+                            <AlertTriangle className="w-3.5 h-3.5 self-center" /> Karantinada
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-sm text-slate-400 mt-0.5 break-words">
+                        {acc.username ? `@${acc.username}` : acc.first_name || "Giriş bekleniyor"} · api_id {acc.api_id} · api_hash{" "}
+                        {acc.api_hash_masked}
+                      </div>
+                      {acc.proxy_url && <div className="text-sm text-slate-400 mt-1 break-all">Proxy: {acc.proxy_url}</div>}
+                      {countdown && (
+                        <div className="text-sm text-amber-400 mt-1.5">
+                          Telegram bu hesabı bekletiyor, kalan süre: <strong className="font-semibold">{countdown}</strong>
+                        </div>
+                      )}
+                      {acc.last_error && (
+                        <p className="text-sm text-rose-400 mt-1.5 break-words">Son hata: {acc.last_error}</p>
                       )}
                     </div>
-                    <div className="text-xs text-slate-400 mt-0.5">
-                      {acc.username ? `@${acc.username}` : acc.first_name || "Yetkilendirme bekleniyor"} · API ID: {acc.api_id} · Hash:{" "}
-                      {acc.api_hash_masked}
-                    </div>
-                    {acc.proxy_url && <div className="text-xs text-amber-400 mt-1 break-all">Proxy: {acc.proxy_url}</div>}
-                    {countdown && (
-                      <div className="inline-flex items-center gap-1.5 text-xs text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 rounded-lg mt-2">
-                        <Clock className="w-3.5 h-3.5" /> FloodWait kalan süre: <strong>{countdown}</strong>
-                      </div>
-                    )}
-                    {acc.last_error && (
-                      <div className="text-xs text-rose-300 bg-rose-950/40 border border-rose-500/20 rounded-lg px-2.5 py-1.5 mt-2 break-words">
-                        {acc.last_error}
-                      </div>
-                    )}
-                  </div>
-                  <span
-                    className={`shrink-0 text-xs font-semibold px-2.5 py-1 rounded-full ${
-                      acc.status === "connected"
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : isQuarantined
-                        ? "bg-rose-500/20 text-rose-300"
-                        : acc.status === "flood_wait"
-                        ? "bg-amber-500/15 text-amber-300"
-                        : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
-                    {acc.status}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
-                  {(isQuarantined || isFloodWait) && (
-                    <button
-                      onClick={() => clearQuarantine(acc)}
-                      className="inline-flex items-center gap-1.5 text-xs bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/30 px-3 py-2 rounded-lg cursor-pointer font-medium"
+                    <span
+                      className={`shrink-0 text-sm font-medium ${
+                        acc.status === "connected"
+                          ? "text-emerald-400"
+                          : isQuarantined
+                          ? "text-rose-400"
+                          : acc.status === "flood_wait"
+                          ? "text-amber-400"
+                          : "text-slate-500"
+                      }`}
                     >
-                      <ShieldCheck className="w-3.5 h-3.5" /> Karantinayı Kaldır
+                      {acc.status}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {(isQuarantined || isFloodWait) && (
+                      <button
+                        onClick={() => clearQuarantine(acc)}
+                        className="inline-flex items-center gap-1.5 text-sm border border-rose-500/40 hover:bg-rose-500/10 text-rose-400 px-3 py-1.5 rounded-lg cursor-pointer font-medium"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" /> Karantinayı kaldır
+                      </button>
+                    )}
+                    {acc.status === "connected" ? (
+                      <button
+                        onClick={async () => {
+                          await apiFetch(`/api/accounts/${acc.id}/disconnect`, { method: "POST" });
+                          notify("Bağlantı kesildi.");
+                          load();
+                        }}
+                        className="inline-flex items-center gap-1.5 text-sm border border-slate-700 hover:bg-slate-800 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
+                      >
+                        <Unplug className="w-3.5 h-3.5" /> Bağlantıyı kes
+                      </button>
+                    ) : (
+                      <button
+                        onClick={async () => {
+                          try {
+                            await apiFetch(`/api/accounts/${acc.id}/connect`, { method: "POST" });
+                            notify("Hesap bağlandı.");
+                            load();
+                          } catch (e: any) {
+                            notify(e.message, "err");
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 text-sm bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 rounded-lg cursor-pointer"
+                      >
+                        <Plug className="w-3.5 h-3.5" /> Bağlan
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        setPhoneModal(acc);
+                        setPhoneInput(acc.phone || "");
+                        setCodeSent(false);
+                        setNeeds2fa(false);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-sm border border-slate-700 hover:bg-slate-800 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
+                    >
+                      <Phone className="w-3.5 h-3.5" /> Telefonla giriş
                     </button>
-                  )}
-                  <button
-                    onClick={() => {
-                      setPhoneModal(acc);
-                      setPhoneInput(acc.phone || "");
-                      setCodeSent(false);
-                      setNeeds2fa(false);
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg cursor-pointer"
-                  >
-                    <Phone className="w-3.5 h-3.5" /> Telefon + OTP
-                  </button>
-                  <button
-                    onClick={() => startQr(acc)}
-                    className="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg cursor-pointer"
-                  >
-                    <QrCode className="w-3.5 h-3.5" /> QR Kod
-                  </button>
-                  <button
-                    onClick={() => openEditModal(acc)}
-                    className="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg cursor-pointer"
-                  >
-                    <Settings2 className="w-3.5 h-3.5" /> Proxy / Ayar
-                  </button>
-                  <button
-                    onClick={() => handleExportString(acc)}
-                    className="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-sky-300 px-3 py-2 rounded-lg cursor-pointer"
-                    title="Telethon StringSession dışa aktar"
-                  >
-                    <Download className="w-3.5 h-3.5" /> StringSession Dışa Aktar
-                  </button>
-                  {acc.status === "connected" ? (
+                    <button
+                      onClick={() => startQr(acc)}
+                      className="inline-flex items-center gap-1.5 text-sm border border-slate-700 hover:bg-slate-800 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
+                    >
+                      <QrCode className="w-3.5 h-3.5" /> QR kodla giriş
+                    </button>
+                    <button
+                      onClick={() => openEditModal(acc)}
+                      className="inline-flex items-center gap-1.5 text-sm border border-slate-700 hover:bg-slate-800 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
+                    >
+                      <Settings2 className="w-3.5 h-3.5" /> Proxy ve ayarlar
+                    </button>
+                    <button
+                      onClick={() => handleExportString(acc)}
+                      className="inline-flex items-center gap-1.5 text-sm border border-slate-700 hover:bg-slate-800 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
+                      title="Telethon StringSession’ı dışa aktar"
+                    >
+                      <Download className="w-3.5 h-3.5" /> StringSession dışa aktar
+                    </button>
                     <button
                       onClick={async () => {
-                        await apiFetch(`/api/accounts/${acc.id}/disconnect`, { method: "POST" });
-                        notify("Bağlantı kesildi.");
+                        if (!confirm(`'${acc.name}' hesabını ve oturum dosyasını silmek istiyor musun?`)) return;
+                        await apiFetch(`/api/accounts/${acc.id}`, { method: "DELETE" });
+                        notify("Hesap silindi.");
                         load();
                       }}
-                      className="inline-flex items-center gap-1.5 text-xs bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 px-3 py-2 rounded-lg cursor-pointer"
+                      className="ml-auto inline-flex items-center gap-1 text-sm text-rose-400 hover:bg-rose-500/10 px-2.5 py-1.5 rounded-lg cursor-pointer"
+                      title="Hesabı sil"
+                      aria-label="Hesabı sil"
                     >
-                      <Unplug className="w-3.5 h-3.5" /> Kes
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  ) : (
-                    <button
-                      onClick={async () => {
-                        try {
-                          await apiFetch(`/api/accounts/${acc.id}/connect`, { method: "POST" });
-                          notify("Hesap bağlandı!");
-                          load();
-                        } catch (e: any) {
-                          notify(e.message, "err");
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 text-xs bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 px-3 py-2 rounded-lg cursor-pointer"
-                    >
-                      <Plug className="w-3.5 h-3.5" /> Bağlan
-                    </button>
-                  )}
-                  <button
-                    onClick={async () => {
-                      if (!confirm(`'${acc.name}' hesabını ve oturum dosyasını silmek istiyor musun?`)) return;
-                      await apiFetch(`/api/accounts/${acc.id}`, { method: "DELETE" });
-                      notify("Hesap silindi.");
-                      load();
-                    }}
-                    className="ml-auto inline-flex items-center gap-1 text-xs text-rose-400 hover:bg-rose-500/10 px-2.5 py-2 rounded-lg cursor-pointer"
-                    title="Hesabı Sil"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            );
-          })
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         )}
-      </div>
+      </section>
 
       {/* Edit Proxy / Default Modal */}
       {editModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <form onSubmit={saveEditModal} className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
-            <h3 className="text-lg font-semibold text-white">Proxy & Varsayılan · {editModal.name}</h3>
+            <h3 className="text-lg font-semibold text-white">Proxy ve ayarlar · {editModal.name}</h3>
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Proxy URL (temizlemek için boş bırak)</label>
+              <label className="block text-xs text-slate-400 mb-1">Proxy adresi (silmek için boş bırak)</label>
               <div className="flex gap-2">
                 <input
                   value={editProxy}
@@ -648,14 +630,14 @@ export default function AccountsPage({ notify }: Props) {
                   onClick={() => testProxyUrl(editProxy)}
                   className="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-xl cursor-pointer disabled:opacity-40"
                 >
-                  <Wifi className="w-3.5 h-3.5 text-emerald-400" /> {testingProxy ? "Test..." : "Proxy Test Et"}
+                  <Wifi className="w-3.5 h-3.5 text-emerald-400" /> {testingProxy ? "Test ediliyor" : "Proxy’yi test et"}
                 </button>
               </div>
               {proxyTestRes && (
                 <div className={`text-xs mt-1.5 ${proxyTestRes.ok ? "text-emerald-400" : "text-rose-400"}`}>
                   {proxyTestRes.ok
-                    ? `Proxy ulaşılabilir${proxyTestRes.latency_ms != null ? ` (${proxyTestRes.latency_ms} ms)` : ""}`
-                    : `Hata: ${proxyTestRes.detail || "Bağlantı başarısız"}`}
+                    ? `Proxy çalışıyor${proxyTestRes.latency_ms != null ? ` (${proxyTestRes.latency_ms} ms)` : ""}`
+                    : `Bağlanılamadı: ${proxyTestRes.detail || "nedeni bilinmiyor"}`}
                 </div>
               )}
             </div>
@@ -666,7 +648,7 @@ export default function AccountsPage({ notify }: Props) {
                 onChange={(e) => setEditDefault(e.target.checked)}
                 className="accent-sky-500"
               />
-              Varsayılan hesap olarak ayarla
+              Varsayılan hesap yap
             </label>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -674,7 +656,7 @@ export default function AccountsPage({ notify }: Props) {
                 onClick={() => setEditModal(null)}
                 className="px-4 py-2 text-sm text-slate-400 hover:text-white cursor-pointer"
               >
-                İptal
+                Vazgeç
               </button>
               <button className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-5 py-2 rounded-xl text-sm cursor-pointer">
                 Kaydet
@@ -685,45 +667,22 @@ export default function AccountsPage({ notify }: Props) {
       )}
 
       {/* Import StringSession Modal */}
-      {showImport && (
+      {showImport && tgApp?.configured && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <form onSubmit={handleImportString} className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4">
-            <h3 className="text-lg font-semibold text-white">Telethon StringSession İçe Aktar</h3>
+            <h3 className="text-lg font-semibold text-white">Telethon StringSession içe aktar</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Hesap Etiketi *</label>
+                <label className="block text-xs text-slate-400 mb-1">Hesap adı (isteğe bağlı)</label>
                 <input
-                  required
                   value={importForm.name}
                   onChange={(e) => setImportForm({ ...importForm, name: e.target.value })}
                   placeholder="yedek-hesap"
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"
                 />
               </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">api_id *</label>
-                <input
-                  required
-                  type="number"
-                  value={importForm.api_id}
-                  onChange={(e) => setImportForm({ ...importForm, api_id: e.target.value })}
-                  placeholder="12345678"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                />
-              </div>
               <div className="md:col-span-2">
-                <label className="block text-xs text-slate-400 mb-1">api_hash *</label>
-                <input
-                  required
-                  type="password"
-                  value={importForm.api_hash}
-                  onChange={(e) => setImportForm({ ...importForm, api_hash: e.target.value })}
-                  placeholder="32 karakterlik api_hash"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                />
-              </div>
-              <div className="md:col-span-2">
-                <label className="block text-xs text-slate-400 mb-1">StringSession *</label>
+                <label className="block text-xs text-slate-400 mb-1">StringSession</label>
                 <textarea
                   required
                   rows={3}
@@ -734,7 +693,7 @@ export default function AccountsPage({ notify }: Props) {
                 />
               </div>
               <div className="md:col-span-2">
-                <label className="block text-xs text-slate-400 mb-1">Proxy URL (opsiyonel)</label>
+                <label className="block text-xs text-slate-400 mb-1">Proxy adresi (isteğe bağlı)</label>
                 <div className="flex gap-2">
                   <input
                     value={importForm.proxy_url}
@@ -748,7 +707,7 @@ export default function AccountsPage({ notify }: Props) {
                     onClick={() => testProxyUrl(importForm.proxy_url)}
                     className="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-xl cursor-pointer disabled:opacity-40"
                   >
-                    <Wifi className="w-3.5 h-3.5 text-emerald-400" /> Test
+                    <Wifi className="w-3.5 h-3.5 text-emerald-400" /> Test et
                   </button>
                 </div>
               </div>
@@ -760,7 +719,7 @@ export default function AccountsPage({ notify }: Props) {
                 onChange={(e) => setImportForm({ ...importForm, is_default: e.target.checked })}
                 className="accent-sky-500"
               />
-              Varsayılan hesap olarak ayarla
+              Varsayılan hesap yap
             </label>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -768,10 +727,10 @@ export default function AccountsPage({ notify }: Props) {
                 onClick={() => setShowImport(false)}
                 className="px-4 py-2 text-sm text-slate-400 hover:text-white cursor-pointer"
               >
-                İptal
+                Vazgeç
               </button>
               <button className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-5 py-2 rounded-xl text-sm cursor-pointer">
-                İçe Aktar
+                İçe aktar
               </button>
             </div>
           </form>
@@ -786,8 +745,8 @@ export default function AccountsPage({ notify }: Props) {
             <div className="flex items-start gap-2 text-xs bg-amber-950/50 border border-amber-500/30 text-amber-200 rounded-xl p-3">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
               <span>
-                Bu oturum anahtarı hesabına tam erişim sağlar. Kimseyle paylaşma ve aynı anda iki farklı cihazda/süreçte
-                kullanma (<code className="text-amber-300">AuthKeyDuplicatedError</code> riski).
+                Bu oturum anahtarı hesabına tam erişim verir. Kimseyle paylaşma ve aynı anda iki yerde kullanma; aksi halde Telegram oturumu
+                kapatabilir (<code className="text-amber-300">AuthKeyDuplicatedError</code>).
               </span>
             </div>
             <textarea
@@ -802,9 +761,9 @@ export default function AccountsPage({ notify }: Props) {
                 onClick={async () => {
                   try {
                     await navigator.clipboard.writeText(exportModal.value);
-                    notify("Panoya kopyalandı!");
+                    notify("Panoya kopyalandı.");
                   } catch {
-                    notify("Metni seçip Ctrl+C ile kopyala.", "err");
+                    notify("Kopyalanamadı. Metni seçip Ctrl+C ile kopyala.", "err");
                   }
                 }}
                 className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-2 rounded-xl text-sm cursor-pointer"
@@ -826,7 +785,7 @@ export default function AccountsPage({ notify }: Props) {
       {phoneModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
-            <h3 className="text-lg font-semibold text-white">Telefon ile Giriş · {phoneModal.name}</h3>
+            <h3 className="text-lg font-semibold text-white">Telefonla giriş · {phoneModal.name}</h3>
             {!codeSent ? (
               <>
                 <input
@@ -840,7 +799,7 @@ export default function AccountsPage({ notify }: Props) {
                     Kapat
                   </button>
                   <button onClick={startPhone} className="bg-sky-500 text-slate-950 font-semibold px-4 py-2 rounded-xl text-sm cursor-pointer">
-                    Kod Gönder
+                    Kodu gönder
                   </button>
                 </div>
               </>
@@ -848,7 +807,7 @@ export default function AccountsPage({ notify }: Props) {
               <>
                 {!needs2fa && (
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1">Telegram Doğrulama Kodu</label>
+                    <label className="block text-xs text-slate-400 mb-1">Telegram’dan gelen kod</label>
                     <input
                       value={codeInput}
                       onChange={(e) => setCodeInput(e.target.value)}
@@ -859,12 +818,12 @@ export default function AccountsPage({ notify }: Props) {
                 )}
                 {needs2fa && (
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1">2FA Bulut Parolası</label>
+                    <label className="block text-xs text-slate-400 mb-1">İki adımlı doğrulama parolası</label>
                     <input
                       type="password"
                       value={passwordInput}
                       onChange={(e) => setPasswordInput(e.target.value)}
-                      placeholder="Bulut parolanız"
+                      placeholder="Bulut parolan"
                       className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
                     />
                   </div>
@@ -887,25 +846,25 @@ export default function AccountsPage({ notify }: Props) {
       {qrModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-6 text-center space-y-4">
-            <h3 className="text-lg font-semibold text-white">QR Kod ile Giriş · {qrModal.acc.name}</h3>
+            <h3 className="text-lg font-semibold text-white">QR kodla giriş · {qrModal.acc.name}</h3>
             <p className="text-xs text-slate-400">
-              Telefonda Telegram &gt; Ayarlar &gt; Cihazlar &gt; Masaüstü Cihaz Bağla ile okut.
+              Telefonda Telegram’ı aç, Ayarlar, Cihazlar, Masaüstü cihaz bağla yolunu izleyip bu kodu okut.
             </p>
             {qrModal.status === "authorized" ? (
               <div className="py-6 text-emerald-400 flex flex-col items-center gap-2">
                 <ShieldCheck className="w-12 h-12" />
-                <span className="font-semibold">Başarıyla Bağlandı!</span>
+                <span className="font-semibold">Hesap bağlandı</span>
               </div>
             ) : qrModal.status === "error" ? (
               <div className="py-4 px-3 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs space-y-2">
                 <AlertTriangle className="w-8 h-8 mx-auto text-rose-400" />
-                <div className="font-semibold">QR Girişi Başarısız</div>
-                <div className="break-words">{qrModal.error || "Bilinmeyen bir hata oluştu."}</div>
+                <div className="font-semibold">QR kodla giriş başarısız</div>
+                <div className="break-words">{qrModal.error || "Bilinmeyen bir hata oluştu. Tekrar dene."}</div>
                 <button
                   onClick={() => startQr(qrModal.acc)}
                   className="mt-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-1.5 rounded-lg text-xs cursor-pointer"
                 >
-                  Tekrar Dene
+                  Tekrar dene
                 </button>
               </div>
             ) : qrModal.status === "expired" ? (
@@ -915,12 +874,12 @@ export default function AccountsPage({ notify }: Props) {
                   onClick={() => startQr(qrModal.acc)}
                   className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-1.5 rounded-lg text-xs cursor-pointer"
                 >
-                  Yeni QR Üret
+                  Yeni QR kod al
                 </button>
               </div>
             ) : qrModal.needs2fa ? (
               <div className="space-y-3 text-left">
-                <label className="block text-xs text-slate-400">2FA Bulut Parolası</label>
+                <label className="block text-xs text-slate-400">İki adımlı doğrulama parolası</label>
                 <input
                   type="password"
                   value={qrPass}
@@ -928,7 +887,7 @@ export default function AccountsPage({ notify }: Props) {
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
                 />
                 <button onClick={submitQr2fa} className="w-full bg-emerald-500 text-slate-950 font-semibold py-2 rounded-xl text-sm cursor-pointer">
-                  2FA Tamamla
+                  Doğrulamayı tamamla
                 </button>
               </div>
             ) : (

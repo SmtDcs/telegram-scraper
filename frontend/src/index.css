@@ -1,21 +1,173 @@
+@import "@fontsource-variable/schibsted-grotesk";
+@import "@fontsource-variable/source-serif-4";
 @import "tailwindcss";
 
+/*
+ * TeleHarvest "reading room" theme.
+ *
+ * The pages were written against Tailwind's dark slate/sky palette. Instead of rewriting
+ * ~1,400 class names, each scale is redefined *by role*: low numbers (100-400) are the
+ * readable foreground tones, high numbers (800-950) are the paper surfaces. So
+ * `bg-slate-950 text-slate-100` still means "page background, primary text", now on paper.
+ *
+ *   paper   #ECEFEB  page        surface #F6F8F5  panels
+ *   ink     #121714  text        pine    #0E5E52  primary actions, links
+ *   marker  #F3DC4B  highlighter: search hits, active nav, live state (used sparingly)
+ */
+@theme {
+  --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Source Serif 4 Variable", ui-serif, Georgia, serif;
+
+  --color-white: #121714;
+  --color-black: #121714;
+
+  /* neutral: microfilm grey-green, inverted (950 = page, 50 = deepest ink) */
+  --color-slate-50: #0e120f;
+  --color-slate-100: #151a16;
+  --color-slate-200: #222924;
+  --color-slate-300: #323a34;
+  --color-slate-400: #4b544d;
+  --color-slate-500: #646e66;
+  --color-slate-600: #8a948c;
+  --color-slate-700: #c3ccc4;
+  --color-slate-800: #d9e0da;
+  --color-slate-900: #f6f8f5;
+  --color-slate-950: #ecefeb;
+
+  /* primary: pine ink. 500 is the solid action colour, 300/400 are text, 900/950 are washes */
+  --color-sky-50: #062a25;
+  --color-sky-100: #083a33;
+  --color-sky-200: #0b4a41;
+  --color-sky-300: #0d5a4e;
+  --color-sky-400: #136f61;
+  --color-sky-500: #0e5e52;
+  --color-sky-600: #2f7f70;
+  --color-sky-700: #6fa99d;
+  --color-sky-800: #a9cec6;
+  --color-sky-900: #cfe4df;
+  --color-sky-950: #e1eeeb;
+
+  --color-cyan-400: #136f61;
+  --color-cyan-500: #0e5e52;
+  --color-cyan-600: #0e5e52;
+  --color-indigo-500: #2c4a6b;
+
+  /* status colours, same role inversion */
+  --color-emerald-100: #0f3d20;
+  --color-emerald-200: #154d29;
+  --color-emerald-300: #1b5e32;
+  --color-emerald-400: #23703d;
+  --color-emerald-500: #2e7d47;
+  --color-emerald-900: #d6ebdc;
+  --color-emerald-950: #e3f1e7;
+
+  --color-rose-100: #5e1220;
+  --color-rose-200: #74182a;
+  --color-rose-300: #8f1f33;
+  --color-rose-400: #a3263a;
+  --color-rose-500: #b8304a;
+  --color-rose-900: #f2d4d9;
+  --color-rose-950: #f8e5e8;
+
+  --color-amber-100: #4a3000;
+  --color-amber-200: #5c3c00;
+  --color-amber-300: #74500a;
+  --color-amber-400: #8a5f0c;
+  --color-amber-500: #b9800f;
+  --color-amber-900: #f2e3bf;
+  --color-amber-950: #f9f0da;
+
+  --color-violet-100: #2b1a5c;
+  --color-violet-200: #36226f;
+  --color-violet-300: #452c88;
+  --color-violet-400: #55389e;
+  --color-violet-500: #6448b4;
+  --color-violet-950: #ece7f8;
+
+  --color-fuchsia-100: #4d0f41;
+  --color-fuchsia-200: #5f1650;
+  --color-fuchsia-300: #741d62;
+  --color-fuchsia-400: #872571;
+  --color-fuchsia-500: #9a3184;
+
+  --color-marker: #f3dc4b;
+  --color-marker-soft: #f8eb98;
+
+  /* hierarchy through radius: controls are tight, panels a little softer */
+  --radius-lg: 5px;
+  --radius-xl: 7px;
+  --radius-2xl: 10px;
+
+  --shadow-lg: 0 6px 18px -8px rgb(18 23 20 / 0.18);
+  --shadow-xl: 0 10px 28px -10px rgb(18 23 20 / 0.22);
+  --shadow-2xl: 0 18px 44px -14px rgb(18 23 20 / 0.28);
+}
+
 @layer base {
+  html {
+    color-scheme: light;
+  }
   body {
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: var(--font-sans);
+    background: var(--color-slate-950);
+    color: var(--color-slate-100);
+  }
+  ::selection {
+    background: var(--color-marker-soft);
+    color: var(--color-slate-50);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-sky-500);
+    outline-offset: 2px;
   }
   ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 10px;
+    height: 10px;
   }
   ::-webkit-scrollbar-track {
-    background: #020617;
+    background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: #1e293b;
+    background: var(--color-slate-700);
+    border: 3px solid var(--color-slate-950);
     border-radius: 999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #334155;
+    background: var(--color-slate-600);
+  }
+  ::placeholder {
+    color: var(--color-slate-600);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* Highlighter stroke under the lower half of the text, like a real marker pass. */
+  .marker {
+    background-image: linear-gradient(transparent 55%, var(--color-marker) 55%, var(--color-marker) 92%, transparent 92%);
+    background-repeat: no-repeat;
+    padding: 0 0.2em;
+    margin: 0 -0.2em;
+  }
+  mark,
+  .hit {
+    background: var(--color-marker-soft);
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 0.1em;
+  }
+  /* Archived message text reads as content, not chrome. */
+  .archive-text {
+    font-family: var(--font-serif);
+    font-size: 0.98rem;
+    line-height: 1.6;
+    color: var(--color-slate-100);
   }
 }

@@ -1,25 +1,15 @@
 import React, { useEffect, useState } from "react";
 import {
-  Activity,
   AlertTriangle,
-  ArrowRight,
   Bell,
-  Bot,
   CheckCircle2,
-  Compass,
   Database,
-  Download,
   FileImage,
-  KeyRound,
   MessageSquare,
   QrCode,
   Radio,
-  Rocket,
   Search,
-  Sparkles,
-  Trash2,
   Users,
-  Zap,
 } from "lucide-react";
 import {
   Area,
@@ -104,8 +94,8 @@ export default function OverviewPage({ onNavigate, notify, refreshTick, lang = "
       notify(
         t(
           lang,
-          `${tgt} için hesap gerektirmeyen kazıma işi başlatıldı!`,
-          `No-login scrape job started for ${tgt}!`
+          `${tgt} arşivleniyor. İlerleme İşler sayfasında.`,
+          `Archiving ${tgt}. Progress is on the Jobs page.`
         )
       );
       load();
@@ -135,8 +125,8 @@ export default function OverviewPage({ onNavigate, notify, refreshTick, lang = "
       notify(
         t(
           lang,
-          `${chat.title || tgt} için bağlı hesapla kazıma işi başlatıldı!`,
-          `MTProto scrape job started for ${chat.title || tgt}!`
+          `${chat.title || tgt} bağlı hesapla arşivleniyor. İlerleme İşler sayfasında.`,
+          `Archiving ${chat.title || tgt} with your account. Progress is on the Jobs page.`
         )
       );
       load();
@@ -150,11 +140,11 @@ export default function OverviewPage({ onNavigate, notify, refreshTick, lang = "
   const s = data?.stats;
 
   const cards = [
-    { label: t(lang, "Toplam Mesaj", "Total Messages"), val: s?.messages_count ?? 0, icon: MessageSquare, color: "text-sky-400", tab: "messages" },
-    { label: t(lang, "Hedef Kanal / Grup", "Channels & Groups"), val: s?.chats_count ?? 0, icon: Database, color: "text-emerald-400", tab: "targets" },
-    { label: t(lang, "Kazınan Üyeler", "Scraped Users"), val: s?.users_count ?? 0, icon: Users, color: "text-violet-400", tab: "users" },
+    { label: t(lang, "Mesaj", "Messages"), val: s?.messages_count ?? 0, icon: MessageSquare, color: "text-sky-400", tab: "messages" },
+    { label: t(lang, "Kanal ve grup", "Channels and groups"), val: s?.chats_count ?? 0, icon: Database, color: "text-emerald-400", tab: "targets" },
+    { label: t(lang, "Kişi", "People"), val: s?.users_count ?? 0, icon: Users, color: "text-violet-400", tab: "users" },
     {
-      label: t(lang, "İndirilen Medya", "Downloaded Media"),
+      label: t(lang, "Medya dosyası", "Media files"),
       val: s?.media_count ?? 0,
       sub: formatBytes(s?.media_bytes ?? 0),
       icon: FileImage,
@@ -162,207 +152,179 @@ export default function OverviewPage({ onNavigate, notify, refreshTick, lang = "
       tab: "media",
     },
     {
-      label: t(lang, "Canlı İzleme", "Live Monitor"),
-      val: data?.live.active ? t(lang, "AKTİF", "ACTIVE") : t(lang, "KAPALI", "OFF"),
-      sub: t(lang, `${s?.live_chats_count ?? 0} hedef izleniyor`, `${s?.live_chats_count ?? 0} targets active`),
+      label: t(lang, "Canlı izleme", "Live monitor"),
+      val: data?.live.active ? t(lang, "Açık", "On") : t(lang, "Kapalı", "Off"),
+      sub: t(lang, `${s?.live_chats_count ?? 0} kanal seçili`, `${s?.live_chats_count ?? 0} channels selected`),
       icon: Radio,
       color: data?.live.active ? "text-emerald-400" : "text-slate-400",
       tab: "live",
     },
     {
-      label: t(lang, "Okunmamış Alarm", "Unread Alerts"),
+      label: t(lang, "Okunmamış alarm", "Unread alerts"),
       val: s?.unread_alerts ?? 0,
-      sub: `${s?.tracked_edits ?? 0} edit · ${s?.deleted_messages ?? 0} del`,
-      icon: Bell,
+            icon: Bell,
       color: (s?.unread_alerts ?? 0) > 0 ? "text-rose-400" : "text-slate-400",
       tab: "live",
     },
   ];
 
   const cl = setupInfo?.checklist;
+  const topMax = Math.max(1, ...(data?.top_chats || []).map((c) => c.count));
+  const steps = [
+    { done: !!cl?.has_messages, label: t(lang, "İlk arşivi çek", "Archive a first channel"), tab: "messages" },
+    { done: !!cl?.has_accounts, label: t(lang, "Hesap bağla (gruplar için)", "Connect an account (for groups)"), tab: "accounts" },
+    { done: !!cl?.has_ai_key, label: t(lang, "AI anahtarı ekle (özet, çeviri)", "Add an AI key (summaries, translation)"), tab: "ai" },
+  ];
+  const statusTone: Record<string, string> = {
+    completed: "text-emerald-400",
+    running: "text-sky-400",
+    failed: "text-rose-400",
+    cancelled: "text-slate-500",
+    paused: "text-amber-400",
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Guided Smart Universal Link Box */}
-      <div className="rounded-2xl border border-sky-500/25 bg-gradient-to-br from-slate-900 via-slate-900 to-sky-950/50 p-6 space-y-5 shadow-xl">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 text-sky-400 text-xs font-semibold uppercase tracking-wider">
-              <Zap className="w-4 h-4" />
-              {t(lang, "Akıllı Link Tanıyıcı & 1-Tık Kazıma", "Smart Link Inspector & 1-Click Scrape")}
-            </div>
-            <h2 className="text-xl font-bold text-white">
-              {t(
-                lang,
-                "Hangi Telegram kanalını veya grubunu çekmek istersin?",
-                "Which Telegram channel or group do you want to scrape?"
-              )}
-            </h2>
-            <p className="text-sm text-slate-400">
-              {t(
-                lang,
-                "Linki veya @kullanıcı_adını yapıştır. Açık kanalsa hesap gerekmez; grupsa seni tek adımda yönlendiririz.",
-                "Paste a link or @username. Public channels work without login; groups guide you in one click."
-              )}
-            </p>
-          </div>
-          {onOpenMcp && (
-            <button
-              onClick={onOpenMcp}
-              className="self-start lg:self-auto inline-flex items-center gap-2 bg-slate-950/90 hover:bg-slate-800 border border-sky-500/30 text-sky-300 text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer transition shrink-0"
-            >
-              <Bot className="w-4 h-4 text-sky-400" />
-              {t(lang, "AI Ajanına Bağla (MCP)", "Connect AI Agent (MCP)")}
-            </button>
+    <div className="space-y-10">
+      {/* Paste-a-link: the one thing this screen is for */}
+      <section className="max-w-3xl pt-2">
+        <h2 className="text-3xl sm:text-[2.6rem] leading-[1.08] font-semibold tracking-[-0.02em] text-white">
+          {t(lang, "Bir Telegram linki yapıştır", "Paste a Telegram link")}
+        </h2>
+        <p className="mt-3 text-[15px] text-slate-400 max-w-xl leading-relaxed">
+          {t(
+            lang,
+            "Açık kanallar hesap olmadan arşivlenir. Gruplar ve gizli kanallar için bağlı bir Telegram hesabı gerekir; link kontrol edilince hangisi olduğu görünür.",
+            "Public channels are archived without an account. Groups and private channels need a connected Telegram account; checking the link tells you which it is."
           )}
-        </div>
+        </p>
 
-        <form onSubmit={(e) => handleInspect(e)} className="flex flex-col sm:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              value={quickTarget}
-              onChange={(e) => setQuickTarget(e.target.value)}
-              placeholder={t(
-                lang,
-                "@durov, https://t.me/kanal veya https://t.me/grup...",
-                "@durov, https://t.me/channel, or https://t.me/group..."
-              )}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-4 py-3 text-sm text-white focus:outline-none focus:border-sky-500"
-            />
-          </div>
+        <form onSubmit={(e) => handleInspect(e)} className="mt-6 flex flex-col sm:flex-row gap-2">
+          <label className="sr-only" htmlFor="quick-target">
+            {t(lang, "Telegram linki veya kullanıcı adı", "Telegram link or username")}
+          </label>
+          <input
+            id="quick-target"
+            value={quickTarget}
+            onChange={(e) => setQuickTarget(e.target.value)}
+            placeholder="t.me/kanaladi  veya  @kanaladi"
+            autoComplete="off"
+            spellCheck={false}
+            className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-3.5 text-lg text-white focus:outline-none focus:border-sky-500 focus:ring-4 focus:ring-sky-500/10"
+          />
           <button
             type="submit"
             disabled={inspecting || !quickTarget.trim()}
-            className="inline-flex items-center justify-center gap-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-5 py-3 rounded-xl transition cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-6 py-3.5 rounded-xl transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Search className="w-4 h-4" />
-            {inspecting
-              ? t(lang, "Kontrol Ediliyor...", "Inspecting...")
-              : t(lang, "Kontrol Et & Başlat", "Inspect & Start")}
+            {inspecting ? t(lang, "Kontrol ediliyor", "Checking") : t(lang, "Linki kontrol et", "Check link")}
           </button>
         </form>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-          <span>{t(lang, "Hızlı dene:", "Try examples:")}</span>
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-500">
+          <span>{t(lang, "Örnek:", "Try:")}</span>
           {["@durov", "@telegram"].map((ex) => (
             <button
               key={ex}
               type="button"
               onClick={() => handleInspect(undefined, ex)}
-              className="bg-slate-950/80 hover:bg-slate-800 border border-slate-800 text-sky-300 px-2.5 py-1 rounded-lg cursor-pointer"
+              className="text-sky-400 underline decoration-sky-700 underline-offset-4 hover:decoration-sky-400 cursor-pointer"
             >
               {ex}
             </button>
           ))}
         </div>
 
-        {/* Live Diagnosis Result Card */}
         {inspectRes && (
           <div
-            className={`rounded-xl border p-4 space-y-3 ${
-              inspectRes.web_preview_available
-                ? "bg-emerald-950/25 border-emerald-500/35"
-                : "bg-amber-950/25 border-amber-500/35"
+            className={`mt-5 rounded-2xl border-l-4 border bg-slate-900 p-5 ${
+              inspectRes.web_preview_available ? "border-emerald-500/40 border-l-emerald-500" : "border-amber-500/40 border-l-amber-500"
             }`}
           >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                {inspectRes.web_preview_available ? (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                ) : (
-                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
-                )}
-                <div>
-                  <div className="font-semibold text-white text-sm">
-                    {inspectRes.title || `@${inspectRes.username}`}{" "}
-                    <span className="text-xs font-normal text-slate-400 ml-1">
-                      ({inspectRes.kind})
-                      {inspectRes.members_count ? ` · ${inspectRes.members_count.toLocaleString()} üye/abone` : ""}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-300 mt-0.5">{inspectRes.explanation}</p>
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-lg font-semibold text-white">
+                  {inspectRes.title || `@${inspectRes.username}`}
                 </div>
+                <div className="text-sm text-slate-500 mt-0.5">
+                  {inspectRes.username ? `@${inspectRes.username}` : inspectRes.kind}
+                  {inspectRes.members_count
+                    ? t(lang, `, ${inspectRes.members_count.toLocaleString("tr-TR")} üye`, `, ${inspectRes.members_count.toLocaleString()} members`)
+                    : ""}
+                </div>
+                <p className="text-sm text-slate-300 mt-2 max-w-prose">{inspectRes.explanation}</p>
               </div>
               <span
-                className={`text-[11px] font-semibold px-2.5 py-1 rounded-full self-start ${
-                  inspectRes.web_preview_available
-                    ? "bg-emerald-500/20 text-emerald-300"
-                    : "bg-amber-500/20 text-amber-300"
+                className={`inline-flex items-center gap-1.5 text-sm font-medium shrink-0 ${
+                  inspectRes.web_preview_available ? "text-emerald-400" : "text-amber-400"
                 }`}
               >
+                {inspectRes.web_preview_available ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
                 {inspectRes.web_preview_available
-                  ? t(lang, "Giriş Gerekmez", "No Login Needed")
-                  : t(lang, "Hesap / MTProto Gerekli", "Account Needed")}
+                  ? t(lang, "Hesap gerekmez", "No account needed")
+                  : t(lang, "Hesap gerekir", "Account needed")}
               </span>
             </div>
 
             {inspectRes.web_preview_available ? (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2 mt-4">
                 <button
                   disabled={busy}
                   onClick={() => runPublicScrape(100, false)}
-                  className="inline-flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs px-3.5 py-2 rounded-lg cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-4 py-2 rounded-lg cursor-pointer disabled:opacity-40"
                 >
-                  <Rocket className="w-3.5 h-3.5" />
-                  {t(lang, "Son 100 Mesaj (Hızlı)", "Last 100 Messages")}
+                  {t(lang, "Son 100 mesajı arşivle", "Archive last 100 messages")}
                 </button>
                 <button
                   disabled={busy}
                   onClick={() => runPublicScrape(500, true)}
-                  className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs px-3.5 py-2 rounded-lg cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 border border-slate-700 bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm px-4 py-2 rounded-lg cursor-pointer disabled:opacity-40"
                 >
-                  <FileImage className="w-3.5 h-3.5" />
-                  {t(lang, "Son 500 + Medya", "Last 500 + Media")}
+                  {t(lang, "Son 500 + medya", "Last 500 with media")}
                 </button>
-                <div className="flex items-center gap-1.5 bg-slate-950/80 border border-slate-800 rounded-lg px-2 py-1">
+                <div className="flex items-center gap-2 text-sm text-slate-400 sm:ml-2">
                   <input
                     type="number"
                     min={10}
                     max={5000}
                     value={quickLimit}
                     onChange={(e) => setQuickLimit(Number(e.target.value))}
-                    className="bg-transparent text-xs text-white w-16 focus:outline-none"
+                    aria-label={t(lang, "Mesaj sayısı", "Message count")}
+                    className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white focus:outline-none focus:border-sky-500"
                   />
-                  <label className="flex items-center gap-1 text-[11px] text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={quickMedia}
-                      onChange={(e) => setQuickMedia(e.target.checked)}
-                      className="accent-sky-500"
-                    />
-                    {t(lang, "Medya", "Media")}
+                  <label className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={quickMedia} onChange={(e) => setQuickMedia(e.target.checked)} className="accent-sky-500" />
+                    {t(lang, "medya", "media")}
                   </label>
                   <button
                     disabled={busy}
                     onClick={() => runPublicScrape(quickLimit, quickMedia)}
-                    className="text-xs bg-slate-800 hover:bg-slate-700 text-white px-2.5 py-1 rounded cursor-pointer"
+                    className="text-sky-400 font-medium hover:underline underline-offset-4 cursor-pointer disabled:opacity-40"
                   >
-                    {t(lang, "Çek", "Scrape")}
+                    {t(lang, "Bu kadarını arşivle", "Archive this many")}
                   </button>
                 </div>
               </div>
             ) : (
               inspectRes.kind !== "not_found" && (
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                <div className="mt-4">
                   {(s?.connected_accounts ?? 0) > 0 ? (
                     <button
                       disabled={busy}
                       onClick={runMtprotoScrape}
-                      className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs px-4 py-2 rounded-lg cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-4 py-2 rounded-lg cursor-pointer disabled:opacity-40"
                     >
-                      <Rocket className="w-3.5 h-3.5" />
                       {busy
-                        ? t(lang, "Başlatılıyor...", "Starting...")
-                        : t(lang, `Bağlı Hesapla Çek (${quickLimit} mesaj)`, `Scrape via Connected Account (${quickLimit})`)}
+                        ? t(lang, "Başlatılıyor", "Starting")
+                        : t(lang, `Bağlı hesapla arşivle (${quickLimit} mesaj)`, `Archive with connected account (${quickLimit})`)}
                     </button>
                   ) : (
                     <button
                       onClick={() => onNavigate("accounts")}
-                      className="inline-flex items-center gap-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs px-4 py-2 rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-4 py-2 rounded-lg cursor-pointer"
                     >
                       <QrCode className="w-4 h-4" />
-                      {t(lang, "60 Saniyede QR ile Hesap Bağla →", "Connect Account via QR (60s) →")}
+                      {t(lang, "QR kodla hesap bağla", "Connect an account with a QR code")}
                     </button>
                   )}
                 </div>
@@ -371,269 +333,213 @@ export default function OverviewPage({ onNavigate, notify, refreshTick, lang = "
           </div>
         )}
 
-        {/* 3-Step Checklist + Quick Post-Scrape Actions */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
-          <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 p-3.5 flex flex-wrap items-center gap-3 text-xs">
-            <span className="font-semibold text-slate-300">
-              {t(lang, "Kurulum Adımları:", "Setup Checklist:")}
-            </span>
-            <button
-              onClick={() => onNavigate("messages")}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer ${
-                cl?.has_messages
-                  ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
-                  : "bg-slate-900 border-slate-700 text-slate-300"
-              }`}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {t(lang, "1. İlk Mesajları Çek", "1. First Scrape")}
-            </button>
-            <button
-              onClick={() => onNavigate("accounts")}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer ${
-                cl?.has_accounts
-                  ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
-                  : "bg-slate-900 border-slate-700 text-slate-400"
-              }`}
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              {t(lang, "2. Hesap Bağla (İsteğe Bağlı)", "2. QR Account (Optional)")}
-            </button>
-            <button
-              onClick={() => onNavigate("settings")}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer ${
-                cl?.has_ai_key
-                  ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
-                  : "bg-slate-900 border-slate-700 text-slate-400"
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              {t(lang, "3. AI Anahtarı (İsteğe Bağlı)", "3. AI Key (Optional)")}
+        {/* Setup is a real sequence, so it's numbered */}
+        {steps.some((st) => !st.done) && (
+          <ol className="mt-7 flex flex-col sm:flex-row sm:flex-wrap gap-x-6 gap-y-2 text-sm">
+            {steps.map((st, i) => (
+              <li key={st.label}>
+                <button
+                  onClick={() => onNavigate(st.tab)}
+                  className={`inline-flex items-center gap-2 cursor-pointer ${st.done ? "text-slate-500" : "text-slate-300 hover:text-white"}`}
+                >
+                  <span
+                    className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] font-semibold ${
+                      st.done ? "bg-emerald-500 text-slate-950" : "border border-slate-600 text-slate-400"
+                    }`}
+                  >
+                    {st.done ? <CheckCircle2 className="w-3.5 h-3.5" /> : i + 1}
+                  </span>
+                  <span className={st.done ? "line-through decoration-slate-600" : ""}>{st.label}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      {/* Archive counters as one ledger strip */}
+      <section
+        aria-label={t(lang, "Arşiv özeti", "Archive summary")}
+        className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-px bg-slate-800 border-y border-slate-800"
+      >
+        {cards.map((c) => (
+          <button
+            key={c.label}
+            onClick={() => onNavigate(c.tab)}
+            className="flex flex-col items-start justify-start text-left bg-slate-950 px-4 py-5 hover:bg-slate-900 transition cursor-pointer"
+          >
+            <div className="text-[13px] text-slate-500">{c.label}</div>
+            <div className="mt-1.5 text-[1.9rem] leading-none font-semibold text-white tracking-tight">
+              {c.tab === "live" && data?.live.active ? <span className="marker">{c.val}</span> : typeof c.val === "number" ? c.val.toLocaleString("tr-TR") : c.val}
+            </div>
+            {c.sub && <div className="text-xs text-slate-500 mt-2 truncate">{c.sub}</div>}
+          </button>
+        ))}
+      </section>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-x-10 gap-y-10">
+        <section className="xl:col-span-2">
+          <div className="flex items-baseline justify-between mb-4">
+            <h3 className="text-lg font-semibold text-white">{t(lang, "Son 14 gün, günlük mesaj", "Messages per day, last 14 days")}</h3>
+            <button onClick={() => onNavigate("analytics")} className="text-sm text-sky-400 hover:underline underline-offset-4 cursor-pointer">
+              {t(lang, "Analitik", "Analytics")}
             </button>
           </div>
-
-          <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 p-3.5 flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-semibold text-slate-300 mr-1">
-              {t(lang, "Sonraki Adımlar:", "Next Actions:")}
-            </span>
-            <button
-              onClick={() => onNavigate("messages")}
-              className="inline-flex items-center gap-1 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 px-2.5 py-1 rounded-lg cursor-pointer"
-            >
-              <MessageSquare className="w-3.5 h-3.5 text-sky-400" /> {t(lang, "Mesajları Oku", "Messages")}
-            </button>
-            <button
-              onClick={() => onNavigate("jobs")}
-              className="inline-flex items-center gap-1 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 px-2.5 py-1 rounded-lg cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-emerald-400" /> {t(lang, "Excel / CSV İndir", "Export")}
-            </button>
-            <button
-              onClick={() => onNavigate("ai")}
-              className="inline-flex items-center gap-1 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 px-2.5 py-1 rounded-lg cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-violet-400" /> {t(lang, "AI Özetle", "AI Summary")}
-            </button>
-            <button
-              onClick={() => onNavigate("discover")}
-              className="inline-flex items-center gap-1 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 px-2.5 py-1 rounded-lg cursor-pointer"
-            >
-              <Compass className="w-3.5 h-3.5 text-amber-400" /> {t(lang, "Benzer Kanallar", "Discover")}
-              <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* KPI Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-        {cards.map((c) => {
-          const Icon = c.icon;
-          return (
-            <button
-              key={c.label}
-              onClick={() => onNavigate(c.tab)}
-              className="text-left rounded-2xl border border-slate-800 bg-slate-900/70 hover:border-slate-700 p-4 transition cursor-pointer"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-400">{c.label}</span>
-                <Icon className={`w-4 h-4 ${c.color}`} />
-              </div>
-              <div className="text-2xl font-bold text-white mt-2">
-                {typeof c.val === "number" ? c.val.toLocaleString("tr-TR") : c.val}
-              </div>
-              {c.sub && <div className="text-[11px] text-slate-400 mt-1 truncate">{c.sub}</div>}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Chart + Top Chats */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <div className="xl:col-span-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="font-semibold text-white flex items-center gap-2">
-              <Activity className="w-4 h-4 text-sky-400" /> Son 14 Gün Mesaj Hacmi
-            </h3>
-            <button onClick={() => onNavigate("analytics")} className="text-xs text-sky-400 hover:underline">
-              Tüm Analitikler →
-            </button>
-          </div>
-          <div className="h-60">
+          <div className="h-64">
             {data && data.volume_by_day.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={data.volume_by_day}>
-                  <defs>
-                    <linearGradient id="volGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.35} />
-                      <stop offset="95%" stopColor="#38bdf8" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="day" stroke="#64748b" fontSize={11} />
-                  <YAxis stroke="#64748b" fontSize={11} />
-                  <Tooltip
-                    contentStyle={{ background: "#0f172a", border: "1px solid #334155", borderRadius: 10 }}
+                <AreaChart data={data.volume_by_day} margin={{ top: 6, right: 6, left: -18, bottom: 0 }}>
+                  <CartesianGrid vertical={false} stroke="#d9e0da" />
+                  <XAxis
+                    dataKey="day"
+                    stroke="#8a948c"
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={{ stroke: "#c3ccc4" }}
+                    tickFormatter={(d: string) => d.slice(5).replace("-", ".")}
                   />
-                  <Area type="monotone" dataKey="count" stroke="#38bdf8" fill="url(#volGrad)" strokeWidth={2} />
+                  <YAxis stroke="#8a948c" fontSize={11} tickLine={false} axisLine={false} allowDecimals={false} />
+                  <Tooltip
+                    cursor={{ stroke: "#8a948c", strokeDasharray: "3 3" }}
+                    contentStyle={{ background: "#f6f8f5", border: "1px solid #c3ccc4", borderRadius: 7, fontSize: 12 }}
+                    labelStyle={{ color: "#4b544d" }}
+                    formatter={(v: number) => [v.toLocaleString("tr-TR"), t(lang, "mesaj", "messages")]}
+                  />
+                  <Area type="monotone" dataKey="count" stroke="#0e5e52" strokeWidth={2} fill="#0e5e52" fillOpacity={0.08} />
                 </AreaChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-full flex items-center justify-center text-slate-500 text-sm">
-                Henüz veri yok. Yukarıdan bir kanal kazıyarak başla.
+              <div className="h-full flex items-center justify-center text-slate-500 text-sm border border-dashed border-slate-700 rounded-2xl">
+                {t(lang, "Grafik ilk arşivden sonra dolar.", "The chart fills in after your first archive.")}
               </div>
             )}
           </div>
-        </div>
+        </section>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-          <h3 className="font-semibold text-white mb-4">En Aktif Hedefler</h3>
-          <div className="space-y-2.5">
-            {(data?.top_chats || []).length === 0 ? (
-              <p className="text-sm text-slate-500">Henüz hedef eklenmedi.</p>
-            ) : (
-              data!.top_chats.map((c) => (
-                <button
-                  key={c.id}
-                  onClick={() => onNavigate("messages", { chatId: c.id })}
-                  className="w-full flex items-center justify-between p-2.5 rounded-xl bg-slate-950/60 hover:bg-slate-800/70 transition text-left cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-white truncate">{c.title}</div>
-                    <div className="text-xs text-slate-400">
-                      {c.username ? `@${c.username}` : c.chat_type}
+        <section>
+          <h3 className="text-lg font-semibold text-white mb-4">{t(lang, "En çok mesajı olanlar", "Most messages")}</h3>
+          {(data?.top_chats || []).length === 0 ? (
+            <p className="text-sm text-slate-500">{t(lang, "Henüz arşivlenmiş kanal yok.", "No archived channels yet.")}</p>
+          ) : (
+            <ul className="divide-y divide-slate-800 border-t border-slate-800">
+              {data!.top_chats.map((c) => (
+                <li key={c.id}>
+                  <button
+                    onClick={() => onNavigate("messages", { chatId: c.id })}
+                    className="w-full text-left py-3 group cursor-pointer"
+                  >
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="text-[15px] font-medium text-white truncate group-hover:underline underline-offset-4">{c.title}</span>
+                      <span className="text-sm text-slate-400 shrink-0">{c.count.toLocaleString("tr-TR")}</span>
                     </div>
-                  </div>
-                  <div className="text-right shrink-0 ml-3">
-                    <div className="text-sm font-semibold text-sky-400">{c.count.toLocaleString("tr-TR")}</div>
-                    <div className="text-[11px] text-slate-500">mesaj</div>
-                  </div>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
+                    <div className="mt-1.5 h-1 rounded-full bg-slate-800 overflow-hidden">
+                      <div className="h-full bg-sky-600" style={{ width: `${(c.count / topMax) * 100}%` }} />
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
 
-      {/* Recent Jobs & Alerts + Trending Hashtags */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="font-semibold text-white">Son İşler</h3>
-            <button onClick={() => onNavigate("jobs")} className="text-xs text-sky-400 hover:underline">
-              Tümü →
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-x-10 gap-y-10 pb-6">
+        <section>
+          <div className="flex items-baseline justify-between mb-3">
+            <h3 className="text-lg font-semibold text-white">{t(lang, "Son işler", "Recent jobs")}</h3>
+            <button onClick={() => onNavigate("jobs")} className="text-sm text-sky-400 hover:underline underline-offset-4 cursor-pointer">
+              {t(lang, "Tümü", "All")}
             </button>
           </div>
-          <div className="space-y-2">
-            {(data?.recent_jobs || []).length === 0 ? (
-              <p className="text-sm text-slate-500">İş geçmişi boş.</p>
-            ) : (
-              data!.recent_jobs.slice(0, 5).map((j) => (
-                <div key={j.id} className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-slate-200 truncate">
-                      #{j.id} · {j.job_type} · {j.chat_title || "—"}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full font-semibold ${
-                        j.status === "completed"
-                          ? "bg-emerald-500/15 text-emerald-300"
-                          : j.status === "running"
-                          ? "bg-sky-500/15 text-sky-300"
-                          : j.status === "failed"
-                          ? "bg-rose-500/15 text-rose-300"
-                          : "bg-slate-700 text-slate-300"
-                      }`}
-                    >
-                      {j.status}
-                    </span>
+          {(data?.recent_jobs || []).length === 0 ? (
+            <p className="text-sm text-slate-500">{t(lang, "Henüz iş çalışmadı.", "No jobs have run yet.")}</p>
+          ) : (
+            <ul className="divide-y divide-slate-800 border-t border-slate-800">
+              {data!.recent_jobs.slice(0, 5).map((j) => (
+                <li key={j.id} className="py-2.5 text-sm">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="text-slate-200 truncate">{j.chat_title || j.job_type}</span>
+                    <span className={`shrink-0 font-medium ${statusTone[j.status] || "text-slate-400"}`}>{j.status}</span>
                   </div>
-                  <div className="text-slate-400 mt-1 truncate">{j.message || `${j.items_saved} öğe`}</div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+                  <div className="text-xs text-slate-500 mt-0.5 truncate">
+                    {j.job_type}: {j.message || `${j.items_saved}`}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="font-semibold text-white">Son Alarmlar</h3>
-            <button onClick={() => onNavigate("live")} className="text-xs text-sky-400 hover:underline">
-              Yönet →
+        <section>
+          <div className="flex items-baseline justify-between mb-3">
+            <h3 className="text-lg font-semibold text-white">{t(lang, "Son alarmlar", "Recent alerts")}</h3>
+            <button onClick={() => onNavigate("live")} className="text-sm text-sky-400 hover:underline underline-offset-4 cursor-pointer">
+              {t(lang, "Kurallar", "Rules")}
             </button>
           </div>
-          <div className="space-y-2">
-            {(data?.recent_alerts || []).length === 0 ? (
-              <p className="text-sm text-slate-500">Tetiklenen alarm yok.</p>
-            ) : (
-              data!.recent_alerts.slice(0, 5).map((a) => (
-                <div key={a.id} className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-rose-300">{a.rule_name}</span>
-                    <span className="text-slate-500">{formatDate(a.created_at)}</span>
+          {(data?.recent_alerts || []).length === 0 ? (
+            <p className="text-sm text-slate-500">{t(lang, "Hiçbir kural tetiklenmedi.", "No rule has fired.")}</p>
+          ) : (
+            <ul className="divide-y divide-slate-800 border-t border-slate-800">
+              {data!.recent_alerts.slice(0, 4).map((a) => (
+                <li key={a.id} className="py-2.5">
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="font-medium text-rose-400 truncate">{a.rule_name}</span>
+                    <span className="text-xs text-slate-500 shrink-0">{formatDate(a.created_at)}</span>
                   </div>
-                  <div className="text-slate-300 mt-1 line-clamp-2">{a.excerpt}</div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+                  <p className="archive-text !text-[14px] mt-1 line-clamp-2">{a.excerpt}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-          <h3 className="font-semibold text-white mb-3">Öne Çıkan Etiketler & Domainler</h3>
-          <div className="flex flex-wrap gap-1.5 mb-4">
-            {(data?.top_hashtags || []).map((h) => (
-              <button
-                key={h.value}
-                onClick={() => onNavigate("messages", { entity: h.value })}
-                className="text-xs bg-sky-500/10 border border-sky-500/20 text-sky-300 hover:bg-sky-500/20 px-2.5 py-1 rounded-full cursor-pointer"
-              >
-                {h.value} <span className="text-slate-400">({h.count})</span>
-              </button>
-            ))}
-            {(data?.top_hashtags || []).length === 0 && (
-              <span className="text-xs text-slate-500">Henüz hashtag yok.</span>
-            )}
-          </div>
-          <div className="space-y-1.5">
-            {(data?.top_domains || []).slice(0, 5).map((d) => (
-              <div key={d.value} className="flex items-center justify-between text-xs">
+        <section>
+          <h3 className="text-lg font-semibold text-white mb-3">{t(lang, "Sık geçen etiketler", "Frequent tags")}</h3>
+          {(data?.top_hashtags || []).length === 0 ? (
+            <p className="text-sm text-slate-500">{t(lang, "Arşivde henüz hashtag yok.", "No hashtags in the archive yet.")}</p>
+          ) : (
+            <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+              {data!.top_hashtags.map((h) => (
                 <button
-                  onClick={() => onNavigate("messages", { entity: d.value })}
-                  className="text-slate-300 hover:text-sky-400 truncate cursor-pointer"
+                  key={h.value}
+                  onClick={() => onNavigate("messages", { entity: h.value })}
+                  className="text-sm text-sky-400 hover:underline underline-offset-4 cursor-pointer"
                 >
-                  {d.value}
+                  {h.value}
+                  <span className="text-slate-500 ml-1">{h.count}</span>
                 </button>
-                <span className="text-slate-500">{d.count}</span>
-              </div>
-            ))}
-          </div>
-          <div className="mt-4 pt-3 border-t border-slate-800 flex items-center gap-2 text-xs text-slate-400">
-            <Trash2 className="w-3.5 h-3.5 text-rose-400" />
-            Silinen mesaj takibi: <strong className="text-slate-200">{s?.deleted_messages ?? 0}</strong> · Düzenleme geçmişi:{" "}
-            <strong className="text-slate-200">{s?.tracked_edits ?? 0}</strong>
-          </div>
-        </div>
+              ))}
+            </div>
+          )}
+          {(data?.top_domains || []).length > 0 && (
+            <>
+              <h4 className="text-sm font-medium text-slate-400 mt-6 mb-2">{t(lang, "Paylaşılan alan adları", "Shared domains")}</h4>
+              <ul className="space-y-1.5">
+                {data!.top_domains.slice(0, 5).map((d) => (
+                  <li key={d.value} className="flex items-baseline justify-between text-sm">
+                    <button
+                      onClick={() => onNavigate("messages", { entity: d.value })}
+                      className="text-slate-300 hover:text-sky-400 truncate cursor-pointer"
+                    >
+                      {d.value}
+                    </button>
+                    <span className="text-slate-500">{d.count}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {((s?.deleted_messages ?? 0) > 0 || (s?.tracked_edits ?? 0) > 0) && (
+            <p className="mt-6 text-sm text-slate-500">
+              {t(
+                lang,
+                `${s?.deleted_messages ?? 0} silinmiş, ${s?.tracked_edits ?? 0} düzenlenmiş mesaj kayıtlı.`,
+                `${s?.deleted_messages ?? 0} deleted and ${s?.tracked_edits ?? 0} edited messages on record.`
+              )}
+            </p>
+          )}
+        </section>
       </div>
     </div>
   );

@@ -14,8 +14,6 @@ import {
   Settings,
   Sparkles,
   Users,
-  Wifi,
-  WifiOff,
 } from "lucide-react";
 import {
   AUTH_REQUIRED_EVENT,
@@ -47,21 +45,36 @@ import AnalyticsPage from "./pages/AnalyticsPage";
 import JobsExportsPage from "./pages/JobsExportsPage";
 import SettingsPage from "./pages/SettingsPage";
 
+type NavGroup = "start" | "archive" | "collect" | "watch" | "system";
+
 function getNav(lang: Lang) {
   return [
-    { id: "overview", label: t(lang, "Başlangıç & Hızlı Kazı", "Start & Quick Scrape"), icon: LayoutDashboard },
-    { id: "messages", label: t(lang, "Mesajlar & Akıllı Arama", "Messages & Smart Search"), icon: MessageSquare },
-    { id: "discover", label: t(lang, "Keşfet & Story", "Discover & Stories"), icon: Compass },
-    { id: "ai", label: t(lang, "AI Stüdyo", "AI Studio"), icon: Sparkles },
-    { id: "jobs", label: t(lang, "İndir & Dışa Aktar", "Jobs & Exports"), icon: Briefcase },
-    { id: "accounts", label: t(lang, "Hesap Bağla (QR / Giriş)", "Connect Account (QR)"), icon: KeyRound },
-    { id: "targets", label: t(lang, "Hedefler & Kazı", "Targets & Scrape"), icon: Database },
-    { id: "media", label: t(lang, "Medya Galerisi", "Media Gallery"), icon: FileImage },
-    { id: "users", label: t(lang, "Üyeler & Profiller", "Users & Profiles"), icon: Users },
-    { id: "live", label: t(lang, "Canlı Akış & Alarmlar", "Live Stream & Alerts"), icon: Radio },
-    { id: "analytics", label: t(lang, "Analitik & BI", "Analytics & BI"), icon: BarChart3 },
-    { id: "settings", label: t(lang, "Ayarlar", "Settings"), icon: Settings },
+    { id: "overview", group: "start" as NavGroup, label: t(lang, "Başlangıç", "Start"), icon: LayoutDashboard },
+    { id: "messages", group: "archive" as NavGroup, label: t(lang, "Mesajlar", "Messages"), icon: MessageSquare },
+    { id: "media", group: "archive" as NavGroup, label: t(lang, "Medya", "Media"), icon: FileImage },
+    { id: "users", group: "archive" as NavGroup, label: t(lang, "Kişiler", "People"), icon: Users },
+    { id: "targets", group: "collect" as NavGroup, label: t(lang, "Kanallar", "Channels"), icon: Database },
+    { id: "discover", group: "collect" as NavGroup, label: t(lang, "Keşfet ve story", "Discover and stories"), icon: Compass },
+    { id: "jobs", group: "collect" as NavGroup, label: t(lang, "İşler ve dışa aktarma", "Jobs and exports"), icon: Briefcase },
+    { id: "accounts", group: "collect" as NavGroup, label: t(lang, "Telegram hesapları", "Telegram accounts"), icon: KeyRound },
+    { id: "live", group: "watch" as NavGroup, label: t(lang, "Canlı izleme", "Live monitor"), icon: Radio },
+    { id: "ai", group: "watch" as NavGroup, label: t(lang, "AI araçları", "AI tools"), icon: Sparkles },
+    { id: "analytics", group: "watch" as NavGroup, label: t(lang, "Analitik", "Analytics"), icon: BarChart3 },
+    { id: "settings", group: "system" as NavGroup, label: t(lang, "Ayarlar", "Settings"), icon: Settings },
   ];
+}
+
+function groupLabel(lang: Lang, g: NavGroup): string {
+  switch (g) {
+    case "archive":
+      return t(lang, "Arşiv", "Archive");
+    case "collect":
+      return t(lang, "Toplama", "Collect");
+    case "watch":
+      return t(lang, "İzleme ve analiz", "Monitor and analyse");
+    default:
+      return "";
+  }
 }
 
 export default function App() {
@@ -200,7 +213,7 @@ export default function App() {
         headers: { Authorization: `Bearer ${candidate}` },
       });
       if (res.status === 401) {
-        setTokenError("Geçersiz API Token (401 Yetkisiz).");
+        setTokenError(t(lang, "Token kabul edilmedi. .env dosyasındaki API_TOKEN ile karşılaştır.", "Token rejected. Compare it with API_TOKEN in the .env file."));
         return;
       }
       if (!res.ok) {
@@ -211,7 +224,7 @@ export default function App() {
       setAuthModalOpen(false);
       setTokenVersion((v) => v + 1);
       setRefreshTick((t) => t + 1);
-      notify("API oturumu doğrulandı.");
+      notify(t(lang, "Giriş yapıldı.", "Signed in."));
     } catch (err: any) {
       setTokenError(err?.message || "Bağlantı hatası.");
     } finally {
@@ -247,139 +260,120 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex bg-slate-950 text-slate-100">
-      {/* Sidebar */}
-      <aside className="w-64 shrink-0 border-r border-slate-800/80 bg-slate-950/90 hidden md:flex flex-col">
-        <div className="p-5 border-b border-slate-800/80 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400 to-cyan-600 flex items-center justify-center text-slate-950 font-black text-base shadow-lg shadow-sky-500/20">
-                TH
-              </div>
-              <div>
-                <div className="font-bold text-white leading-tight">TeleHarvest</div>
-                <div className="text-[11px] text-slate-400">v2.0 • Telegram Suite</div>
-              </div>
-            </div>
-            {/* TR/EN Toggle */}
-            <div className="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-[10px] font-semibold">
-              <button
-                onClick={() => toggleLang("tr")}
-                className={`px-1.5 py-0.5 rounded cursor-pointer ${lang === "tr" ? "bg-sky-500 text-slate-950" : "text-slate-400 hover:text-white"}`}
-              >
-                TR
-              </button>
-              <button
-                onClick={() => toggleLang("en")}
-                className={`px-1.5 py-0.5 rounded cursor-pointer ${lang === "en" ? "bg-sky-500 text-slate-950" : "text-slate-400 hover:text-white"}`}
-              >
-                EN
-              </button>
-            </div>
-          </div>
-
-          {/* Simple / Pro Mode Switch */}
-          <div className="grid grid-cols-2 rounded-xl bg-slate-900 border border-slate-800 p-1 text-xs font-medium">
-            <button
-              onClick={() => toggleUiMode("simple")}
-              className={`py-1.5 rounded-lg cursor-pointer transition ${
-                uiMode === "simple" ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30" : "text-slate-400 hover:text-white"
-              }`}
-            >
-              {t(lang, "Basit Mod", "Simple")}
-            </button>
-            <button
-              onClick={() => toggleUiMode("pro")}
-              className={`py-1.5 rounded-lg cursor-pointer transition ${
-                uiMode === "pro" ? "bg-sky-500/20 text-sky-300 border border-sky-500/30" : "text-slate-400 hover:text-white"
-              }`}
-            >
-              {t(lang, "Pro Mod", "Pro")}
-            </button>
-          </div>
+      <aside className="w-60 shrink-0 border-r border-slate-800 hidden md:flex flex-col sticky top-0 h-screen">
+        <div className="px-5 pt-6 pb-5">
+          <div className="text-[17px] font-semibold tracking-[-0.01em] text-white">TeleHarvest</div>
+          <div className="text-xs text-slate-500 mt-0.5">{t(lang, "Telegram arşivi", "Telegram archive")}</div>
         </div>
 
-        <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
+        <nav className="px-3 flex-1 overflow-y-auto pb-4" aria-label={t(lang, "Bölümler", "Sections")}>
+          {(["start", "archive", "collect", "watch", "system"] as NavGroup[]).map((g) => {
+            const items = visibleNav.filter((n) => n.group === g);
+            if (items.length === 0) return null;
+            const heading = groupLabel(lang, g);
             return (
-              <button
-                key={item.id}
-                onClick={() => navigate(item.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
-                  active
-                    ? "bg-sky-500/15 text-sky-300 border border-sky-500/30"
-                    : "text-slate-400 hover:text-white hover:bg-slate-900"
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </button>
+              <div key={g} className={g === "start" ? "" : "mt-5"}>
+                {heading && <div className="px-2 mb-1 text-xs font-medium text-slate-500">{heading}</div>}
+                <ul>
+                  {items.map((item) => {
+                    const Icon = item.icon;
+                    const active = tab === item.id;
+                    return (
+                      <li key={item.id}>
+                        <button
+                          onClick={() => navigate(item.id)}
+                          aria-current={active ? "page" : undefined}
+                          className={`w-full flex items-center gap-2.5 px-2 py-[7px] rounded-lg text-[14px] transition cursor-pointer ${
+                            active ? "text-white font-medium" : "text-slate-400 hover:text-white hover:bg-slate-900"
+                          }`}
+                        >
+                          <Icon className={`w-[15px] h-[15px] shrink-0 ${active ? "text-slate-200" : "text-slate-500"}`} />
+                          <span className={`truncate ${active ? "marker" : ""}`}>{item.label}</span>
+                          {item.id === "live" && alertEventCounter > 0 && (
+                            <span className="ml-auto text-[11px] font-semibold text-rose-400">{alertEventCounter}</span>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             );
           })}
         </nav>
 
-        <div className="px-3 pb-2">
+        <div className="px-5 py-4 border-t border-slate-800 space-y-3 text-[13px]">
           <button
             onClick={() => setMcpOpen(true)}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-sky-500/20 to-indigo-500/20 border border-sky-500/30 text-sky-200 hover:border-sky-400 cursor-pointer transition"
+            className="w-full inline-flex items-center gap-2 text-slate-300 hover:text-white cursor-pointer"
           >
-            <Bot className="w-4 h-4 text-sky-400" />
-            {t(lang, "AI Ajanına Bağla (MCP)", "Connect AI Agent (MCP)")}
+            <Bot className="w-4 h-4 text-slate-500" />
+            {t(lang, "AI ajanına bağla (MCP)", "Connect an AI agent (MCP)")}
           </button>
-        </div>
 
-        <div className="p-4 border-t border-slate-800/80 flex items-center justify-between text-xs gap-2">
-          <span className="inline-flex items-center gap-1.5 text-slate-400">
-            {wsConnected ? (
-              <>
-                <Wifi className="w-3.5 h-3.5 text-emerald-400" /> {t(lang, "Canlı Soket Bağlı", "Live Socket")}
-              </>
-            ) : (
-              <>
-                <WifiOff className="w-3.5 h-3.5 text-amber-400" /> {t(lang, "Yeniden Bağlanıyor", "Reconnecting")}
-              </>
-            )}
-          </span>
-          <div className="flex items-center gap-2">
-            {authRequired && (
-              <button
-                onClick={() => {
-                  setTokenInput(getApiToken());
-                  setTokenError("");
-                  setAuthModalOpen(true);
-                }}
-                title="API Token"
-                className="text-amber-400 hover:text-amber-300 cursor-pointer"
-              >
-                <Lock className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <a href="/docs" target="_blank" rel="noreferrer" className="text-sky-400 hover:underline">
-              API
-            </a>
+          <div className="flex items-center justify-between">
+            <div className="inline-flex rounded-lg border border-slate-700 p-0.5" role="group" aria-label={t(lang, "Arayüz", "Interface")}>
+              {(["simple", "pro"] as UiMode[]).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => toggleUiMode(m)}
+                  aria-pressed={uiMode === m}
+                  className={`px-2.5 py-1 rounded-[4px] cursor-pointer ${uiMode === m ? "bg-slate-800 text-white font-medium" : "text-slate-500 hover:text-white"}`}
+                >
+                  {m === "simple" ? t(lang, "Sade", "Simple") : t(lang, "Tümü", "Full")}
+                </button>
+              ))}
+            </div>
+            <div className="inline-flex rounded-lg border border-slate-700 p-0.5" role="group" aria-label={t(lang, "Dil", "Language")}>
+              {(["tr", "en"] as Lang[]).map((l) => (
+                <button
+                  key={l}
+                  onClick={() => toggleLang(l)}
+                  aria-pressed={lang === l}
+                  className={`px-2 py-1 rounded-[4px] cursor-pointer ${lang === l ? "bg-slate-800 text-white font-medium" : "text-slate-500 hover:text-white"}`}
+                >
+                  {l === "tr" ? "TR" : "EN"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span className="inline-flex items-center gap-1.5">
+              <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? "bg-emerald-500" : "bg-amber-500"}`} />
+              {wsConnected ? t(lang, "Sunucuya bağlı", "Connected") : t(lang, "Yeniden bağlanıyor", "Reconnecting")}
+            </span>
+            <span className="inline-flex items-center gap-3">
+              {authRequired && (
+                <button
+                  onClick={() => {
+                    setTokenInput(getApiToken());
+                    setTokenError("");
+                    setAuthModalOpen(true);
+                  }}
+                  title="API token"
+                  className="text-slate-500 hover:text-white cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <a href="/docs" target="_blank" rel="noreferrer" className="hover:text-white underline-offset-4 hover:underline">
+                API
+              </a>
+            </span>
           </div>
         </div>
       </aside>
 
-      {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-14 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur px-6 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <h1 className="font-semibold text-white">{activeNav?.label}</h1>
-          </div>
+        <header className="md:hidden sticky top-0 z-30 border-b border-slate-800 bg-slate-950/95 backdrop-blur px-4 h-14 flex items-center justify-between gap-3">
+          <span className="font-semibold text-white">TeleHarvest</span>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setMcpOpen(true)}
-              className="md:hidden inline-flex items-center gap-1 text-xs bg-sky-500/15 border border-sky-500/30 text-sky-300 px-2.5 py-1.5 rounded-lg cursor-pointer"
-            >
-              <Bot className="w-3.5 h-3.5" /> MCP
-            </button>
-            <button
               onClick={() => toggleLang(lang === "tr" ? "en" : "tr")}
-              className="md:hidden text-xs bg-slate-900 border border-slate-700 text-slate-200 px-2 py-1 rounded-lg cursor-pointer"
+              className="text-xs border border-slate-700 text-slate-300 px-2 py-1.5 rounded-lg cursor-pointer"
             >
-              {lang.toUpperCase()}
+              {lang === "tr" ? "EN" : "TR"}
             </button>
             {authRequired && (
               <button
@@ -388,16 +382,20 @@ export default function App() {
                   setTokenError("");
                   setAuthModalOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 hover:border-amber-500/40 text-amber-300 px-2.5 py-1.5 rounded-lg cursor-pointer"
+                aria-label="API token"
+                className="border border-slate-700 text-slate-300 p-1.5 rounded-lg cursor-pointer"
               >
-                <Lock className="w-3.5 h-3.5" /> Token
+                <Lock className="w-3.5 h-3.5" />
               </button>
             )}
-            {/* Mobile Tab Selector */}
+            <label className="sr-only" htmlFor="mobile-nav">
+              {t(lang, "Bölüm", "Section")}
+            </label>
             <select
+              id="mobile-nav"
               value={tab}
               onChange={(e) => navigate(e.target.value)}
-              className="md:hidden bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white"
+              className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white max-w-[11rem]"
             >
               {visibleNav.map((n) => (
                 <option key={n.id} value={n.id}>
@@ -408,7 +406,13 @@ export default function App() {
           </div>
         </header>
 
-        <main className="p-6 flex-1 max-w-[1600px] w-full mx-auto">
+        {tab !== "overview" && (
+          <div className="px-4 sm:px-8 pt-7 max-w-[1500px] w-full mx-auto">
+            <h1 className="text-2xl font-semibold tracking-[-0.015em] text-white">{activeNav?.label}</h1>
+          </div>
+        )}
+
+        <main className="px-4 sm:px-8 py-6 sm:py-8 flex-1 max-w-[1500px] w-full mx-auto">
           {tab === "overview" && (
             <OverviewPage
               onNavigate={navigate}
@@ -444,24 +448,24 @@ export default function App() {
             className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
-                <Lock className="w-5 h-5" />
-              </div>
+              <Lock className="w-5 h-5 text-slate-400 shrink-0" />
               <div>
-                <h3 className="text-base font-semibold text-white">API Erişim Kilidi</h3>
-                <p className="text-xs text-slate-400">
-                  Bu TeleHarvest sunucusu <code className="text-amber-300">API_TOKEN</code> koruması altında.
+                <h3 className="text-base font-semibold text-white">{t(lang, "Bu sunucu token istiyor", "This server needs a token")}</h3>
+                <p className="text-sm text-slate-400">
+                  {t(lang, "Sunucunun .env dosyasındaki", "Enter the")} <code className="text-slate-200">API_TOKEN</code>{" "}
+                  {t(lang, "değerini gir.", "value from the server's .env file.")}
                 </p>
               </div>
             </div>
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Bearer API Token</label>
+              <label htmlFor="api-token" className="block text-sm text-slate-400 mb-1">API token</label>
               <input
+                id="api-token"
                 type="password"
                 autoFocus
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
-                placeholder="Sunucu .env içindeki API_TOKEN değeri"
+                placeholder="API_TOKEN"
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-sky-500"
               />
             </div>
@@ -481,7 +485,7 @@ export default function App() {
                   }}
                   className="text-xs text-rose-400 hover:underline cursor-pointer"
                 >
-                  Kayıtlı Token'ı Temizle
+                  {t(lang, "Kayıtlı token'ı sil", "Forget saved token")}
                 </button>
               ) : (
                 <span />
@@ -493,14 +497,14 @@ export default function App() {
                     onClick={() => setAuthModalOpen(false)}
                     className="px-3.5 py-2 text-xs text-slate-400 hover:text-white cursor-pointer"
                   >
-                    Kapat
+                    {t(lang, "Kapat", "Close")}
                   </button>
                 )}
                 <button
                   disabled={tokenChecking}
                   className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-5 py-2 rounded-xl cursor-pointer disabled:opacity-50"
                 >
-                  {tokenChecking ? "Doğrulanıyor..." : "Kilidi Aç"}
+                  {tokenChecking ? t(lang, "Kontrol ediliyor", "Checking") : t(lang, "Giriş yap", "Sign in")}
                 </button>
               </div>
             </div>
@@ -511,10 +515,9 @@ export default function App() {
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl border text-sm font-medium shadow-2xl ${
-            toast.tone === "err"
-              ? "bg-rose-950/95 border-rose-500/40 text-rose-200"
-              : "bg-slate-900/95 border-sky-500/40 text-sky-200"
+          role="status"
+          className={`fixed bottom-5 right-5 left-5 sm:left-auto z-50 sm:max-w-md px-4 py-3 rounded-xl border-l-4 border bg-slate-900 text-sm text-white shadow-xl ${
+            toast.tone === "err" ? "border-rose-500/40 border-l-rose-500" : "border-slate-700 border-l-sky-500"
           }`}
         >
           {toast.msg}

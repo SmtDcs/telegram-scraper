@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -227,7 +228,7 @@ class Exporter:
                 await asyncio.to_thread(self._write_members_json, out_path, chat, members)
             return self._meta(out_path, fmt, 0, len(members))
 
-        messages, _total_msgs = await self.db.search_messages(
+        messages, total_msgs = await self.db.search_messages(
             q=q,
             chat_id=chat_id,
             date_from=date_from,
@@ -266,7 +267,7 @@ class Exporter:
                 extracted_entities,
                 forum_topics,
             )
-            return self._meta(out_path, "sqlite", len(messages), len(filtered_members))
+            return self._meta(out_path, "sqlite", len(messages), len(filtered_members), total=total_msgs)
 
         ext_map = {
             "json": "json",
@@ -293,7 +294,7 @@ class Exporter:
             await asyncio.to_thread(self._write_markdown, out_path, chat, messages)
 
         members_exported = 0 if (fmt in MESSAGE_ONLY_FORMATS or not include_members) else len(members)
-        return self._meta(out_path, fmt, len(messages), members_exported)
+        return self._meta(out_path, fmt, len(messages), members_exported, total=total_msgs)
 
     async def _collect_sqlite_rows(
         self,
@@ -333,35 +334,23 @@ class Exporter:
             forum_topics.extend(await self.db.list_forum_topics(cid))
 
         # Extracted entities scoped strictly to exported (chat_id, msg_id) pairs
+        # (queried in msg_id chunks per chat so a filtered export never loads the whole chat's entities)
         extracted_entities: list[dict[str, Any]] = []
         if messages:
-            msg_keys = {(int(m["chat_id"]), int(m["msg_id"])) for m in messages}
-            where = ["1=1"]
-            params: list[Any] = []
-            if chat_id is not None:
-                where.append("chat_id = ?")
-                params.append(chat_id)
-            elif exported_chat_ids:
-                placeholders = ",".join("?" for _ in exported_chat_ids)
-                where.append(f"chat_id IN ({placeholders})")
-                params.extend(exported_chat_ids)
-            if date_from:
-                where.append("date >= ?")
-                params.append(date_from.strip())
-            if date_to:
-                dt_to = date_to.strip()
-                if len(dt_to) == 10:
-                    dt_to = f"{dt_to}T23:59:59.999999+00:00"
-                where.append("date <= ?")
-                params.append(dt_to)
-            async with self.db.conn.execute(
-                f"SELECT chat_id, msg_id, entity_type, value, date FROM extracted_entities WHERE {' AND '.join(where)}",
-                params,
-            ) as cur:
-                for r in await cur.fetchall():
-                    rd = dict(r)
-                    if (int(rd["chat_id"]), int(rd["msg_id"])) in msg_keys:
-                        extracted_entities.append(rd)
+            ids_by_chat: dict[int, list[int]] = {}
+            for m in messages:
+                ids_by_chat.setdefault(int(m["chat_id"]), []).append(int(m["msg_id"]))
+            chunk_size = 500
+            for cid, mids in ids_by_chat.items():
+                for i in range(0, len(mids), chunk_size):
+                    chunk = mids[i : i + chunk_size]
+                    placeholders = ",".join("?" for _ in chunk)
+                    async with self.db.conn.execute(
+                        "SELECT chat_id, msg_id, entity_type, value, date FROM extracted_entities "
+                        f"WHERE chat_id = ? AND msg_id IN ({placeholders})",
+                        [cid, *chunk],
+                    ) as cur:
+                        extracted_entities.extend(dict(r) for r in await cur.fetchall())
 
         # Members & chat_members (only when include_members=True)
         chat_members_rows: list[dict[str, Any]] = []
@@ -391,8 +380,15 @@ class Exporter:
 
         return chats_rows, forum_topics, chat_members_rows, extracted_entities, filtered_members
 
-    def _meta(self, path: Path, fmt: str, msg_count: int, member_count: int) -> dict[str, Any]:
-        return {
+    def _meta(
+        self,
+        path: Path,
+        fmt: str,
+        msg_count: int,
+        member_count: int,
+        total: int | None = None,
+    ) -> dict[str, Any]:
+        meta = {
             "file_name": path.name,
             "file_path": str(path),
             "format": fmt,
@@ -401,6 +397,11 @@ class Exporter:
             "members_exported": member_count,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
+        if total is not None:
+            # `total` = messages matching the filters; the export is cut at `limit` (oldest first).
+            meta["total"] = total
+            meta["truncated"] = total > msg_count
+        return meta
 
     def list_exports(self) -> list[dict[str, Any]]:
         self.settings.exports_dir.mkdir(parents=True, exist_ok=True)
@@ -671,19 +672,39 @@ class Exporter:
             for m in messages:
                 f.write(json.dumps(m, ensure_ascii=False) + "\n")
 
+    @staticmethod
+    def _edge_node_ids(e: dict[str, Any]) -> tuple[str, str]:
+        """Stable (source_id, target_id) shared by every graph export: chat ids, else lower-cased username."""
+        src = e.get("source_chat_id")
+        src_id = str(src) if src is not None else str(e.get("source_name") or "seed")
+        tgt = e.get("target_chat_id")
+        if tgt is not None:
+            tgt_id = str(tgt)
+        else:
+            tgt_id = str(e.get("target_username") or e.get("target_title") or "target").lstrip("@").lower()
+        return src_id, tgt_id
+
     @classmethod
     def _write_edgelist_csv(cls, path: Path, edges: list[dict[str, Any]]) -> None:
-        cols = ["Source", "Target", "Type", "EdgeKind", "Weight", "TargetTitle", "DiscoveredAt"]
+        cols = [
+            "Source", "Target", "Type", "EdgeKind", "Weight", "TargetTitle", "DiscoveredAt",
+            "SourceLabel", "TargetLabel", "TargetUsername",
+        ]
         with path.open("w", encoding="utf-8-sig", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=cols)
             writer.writeheader()
             for e in edges:
-                src = e.get("source_name") or str(e.get("source_chat_id") or "")
-                tgt = e.get("target_username") or e.get("target_title") or str(e.get("target_chat_id") or "")
+                src, tgt = cls._edge_node_ids(e)
+                src_label = e.get("source_name") or src
+                tgt_label = e.get("target_title") or e.get("target_username") or tgt
                 writer.writerow(
                     {
-                        "Source": cls._safe_cell(src),
-                        "Target": cls._safe_cell(tgt),
+                        # Numeric (possibly negative) chat ids must stay raw: "-100..." is not a formula.
+                        "Source": src if src.lstrip("-").isdigit() else cls._safe_cell(src),
+                        "Target": tgt if tgt.lstrip("-").isdigit() else cls._safe_cell(tgt),
+                        "SourceLabel": cls._safe_cell(src_label),
+                        "TargetLabel": cls._safe_cell(tgt_label),
+                        "TargetUsername": cls._safe_cell(e.get("target_username") or ""),
                         "Type": "Directed",
                         "EdgeKind": cls._safe_cell(e.get("edge_type") or "recommendation"),
                         "Weight": int(e.get("weight") or 1),
@@ -692,16 +713,16 @@ class Exporter:
                     }
                 )
 
-    @staticmethod
-    def _write_graph_json(path: Path, edges: list[dict[str, Any]]) -> None:
+    @classmethod
+    def _write_graph_json(cls, path: Path, edges: list[dict[str, Any]]) -> None:
         nodes_map: dict[str, dict[str, Any]] = {}
         links: list[dict[str, Any]] = []
         for e in edges:
-            src_id = str(e.get("source_chat_id") or e.get("source_name") or "seed")
+            src_id, tgt_id = cls._edge_node_ids(e)
             src_label = e.get("source_name") or src_id
-            tgt_id = str(e.get("target_username") or e.get("target_chat_id") or e.get("target_title") or "target")
-            tgt_label = e.get("target_title") or tgt_id
+            tgt_label = e.get("target_title") or e.get("target_username") or tgt_id
             nodes_map.setdefault(src_id, {"id": src_id, "label": src_label, "kind": "seed"})
+            nodes_map[src_id]["kind"] = "seed"
             nodes_map.setdefault(
                 tgt_id,
                 {"id": tgt_id, "label": tgt_label, "username": e.get("target_username") or "", "kind": "discovered"},
@@ -792,7 +813,13 @@ class Exporter:
                 cell.alignment = Alignment(vertical="center")
 
         def append_safe(ws: Any, row: list[Any]) -> None:
-            ws.append([cls._safe_cell(v) for v in row])
+            # openpyxl raises IllegalCharacterError on control chars (\x0b, \x1f, ...): strip them first.
+            ws.append(
+                [
+                    cls._safe_cell(ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v)
+                    for v in row
+                ]
+            )
 
         # Sheet 1: Messages
         ws_msg = wb.active

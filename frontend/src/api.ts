@@ -286,6 +286,14 @@ export function authUrl(path: string): string {
   return `${path}${sep}token=${encodeURIComponent(token)}`;
 }
 
+/** Error thrown by apiFetch; `code` is set when the server sends a machine-readable reason. */
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public code?: string) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 export async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const token = getApiToken();
   const headers: Record<string, string> = {
@@ -307,13 +315,23 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
+    let code: string | undefined;
     try {
       const data = await res.json();
-      msg = data.detail || data.message || msg;
+      const detail = data.detail;
+      if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+        msg = detail.message || msg;
+        code = detail.code;
+      } else if (Array.isArray(detail)) {
+        // FastAPI validation errors: [{loc, msg}, ...]
+        msg = detail.map((d: any) => d?.msg).filter(Boolean).join("; ") || msg;
+      } else {
+        msg = detail || data.message || msg;
+      }
     } catch {
-      msg = (await res.text()) || msg;
+      msg = (await res.text().catch(() => "")) || msg;
     }
-    throw new Error(msg);
+    throw new ApiError(msg, res.status, code);
   }
   return res.json() as Promise<T>;
 }
@@ -361,6 +379,8 @@ export interface InspectResult {
 
 export interface SetupInfo {
   project_root: string;
+  telegram_app?: { configured: boolean; api_id: number | null; source: "saved" | "env" | null };
+  gemini_key_set?: boolean;
   checklist: {
     has_chats: boolean;
     has_messages: boolean;

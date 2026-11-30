@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import heapq
 import json
 import math
+import re
 import sqlite3
 import struct
 from collections import Counter
@@ -421,9 +423,30 @@ def _fts_sanitize(query: str) -> str:
     if not q:
         return ""
     if any(op in q for op in ('"', " AND ", " OR ", " NOT ", "*")):
-        return q
+        # Unbalanced quotes make FTS5 raise a syntax error: drop them entirely.
+        if q.count('"') % 2:
+            q = q.replace('"', " ")
+        # A `*` is only valid as a prefix marker right after a term/phrase; a leading or
+        # standalone `*` ("unknown special query") must go, and `**` collapses to `*`.
+        q = re.sub(r'(?<![\w"])\*+', " ", q)
+        q = re.sub(r"\*{2,}", "*", q).strip()
+        if q and re.search(r"\w", q):
+            return q
+        q = re.sub(r'["*]', " ", query).strip()
+        if not q:
+            return ""
     tokens = [t.replace('"', '""') for t in q.split() if t.strip()]
     return " ".join(f'"{t}"*' if len(t) >= 3 else f'"{t}"' for t in tokens)
+
+
+def _like_escape(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _fallback_terms(query: str) -> list[str]:
+    """Plain search terms for the LIKE fallback: FTS operators, quotes and wildcards removed."""
+    cleaned = re.sub(r'["*()]', " ", query)
+    return [t for t in cleaned.split() if t not in ("AND", "OR", "NOT")]
 
 
 class Database:
@@ -685,6 +708,8 @@ class Database:
         update_clauses: list[str] = []
         for col in non_empty_str_cols:
             if col in data and data[col] is not None:
+                if col == "title" and not data[col]:
+                    continue
                 update_clauses.append(
                     f"{col} = CASE WHEN excluded.{col} != '' THEN excluded.{col} ELSE chats.{col} END"
                 )
@@ -789,7 +814,9 @@ class Database:
                     poll_json, geo_json, contact_json, via_bot, fwd_from_id, fwd_from_name,
                     fwd_from_post_id, fwd_date, has_media, media_type, media_id, is_pinned,
                     is_service, service_action, is_deleted, deleted_at, ai_category, ai_sentiment,
-                    ai_summary, ai_tags_json, ai_importance, permalink, scraped_at, updated_at
+                    ai_summary, ai_tags_json, ai_importance,
+                    ocr_text, transcript_text, translated_text, translated_lang, detected_lang,
+                    permalink, scraped_at, updated_at
                 )
                 SELECT
                     ?, msg_id, date, edit_date, sender_id, sender_username, sender_name,
@@ -798,7 +825,9 @@ class Database:
                     poll_json, geo_json, contact_json, via_bot, fwd_from_id, fwd_from_name,
                     fwd_from_post_id, fwd_date, has_media, media_type, media_id, is_pinned,
                     is_service, service_action, is_deleted, deleted_at, ai_category, ai_sentiment,
-                    ai_summary, ai_tags_json, ai_importance, permalink, scraped_at, updated_at
+                    ai_summary, ai_tags_json, ai_importance,
+                    ocr_text, transcript_text, translated_text, translated_lang, detected_lang,
+                    permalink, scraped_at, updated_at
                 FROM messages
                 WHERE chat_id = ?
                 """,
@@ -842,6 +871,21 @@ class Database:
             )
             await self.conn.execute(
                 "UPDATE OR IGNORE forum_topics SET chat_id = ? WHERE chat_id = ?",
+                (mtproto_chat_id, public_chat_id),
+            )
+            for table in ("message_embeddings", "stories"):
+                await self.conn.execute(
+                    f"UPDATE OR IGNORE {table} SET chat_id = ? WHERE chat_id = ?",
+                    (mtproto_chat_id, public_chat_id),
+                )
+                await self.conn.execute(f"DELETE FROM {table} WHERE chat_id = ?", (public_chat_id,))
+            await self.conn.execute(
+                "UPDATE OR IGNORE channel_edges SET source_chat_id = ? WHERE source_chat_id = ?",
+                (mtproto_chat_id, public_chat_id),
+            )
+            await self.conn.execute("DELETE FROM channel_edges WHERE source_chat_id = ?", (public_chat_id,))
+            await self.conn.execute(
+                "UPDATE channel_edges SET target_chat_id = ? WHERE target_chat_id = ?",
                 (mtproto_chat_id, public_chat_id),
             )
 
@@ -908,6 +952,10 @@ class Database:
             await self.conn.execute("DELETE FROM extracted_entities WHERE chat_id = ?", (chat_id,))
             await self.conn.execute("DELETE FROM message_edits WHERE chat_id = ?", (chat_id,))
             await self.conn.execute("DELETE FROM media_files WHERE chat_id = ?", (chat_id,))
+            await self.conn.execute("DELETE FROM message_embeddings WHERE chat_id = ?", (chat_id,))
+            await self.conn.execute("DELETE FROM stories WHERE chat_id = ?", (chat_id,))
+            await self.conn.execute("DELETE FROM alerts WHERE chat_id = ?", (chat_id,))
+            await self.conn.execute("DELETE FROM channel_edges WHERE source_chat_id = ?", (chat_id,))
             await self.conn.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
 
     async def upsert_forum_topic(self, chat_id: int, topic_id: int, title: str, **extra: Any) -> None:
@@ -1277,7 +1325,19 @@ class Database:
                     media_id = COALESCE(excluded.media_id, messages.media_id),
                     has_media = MAX(messages.has_media, excluded.has_media),
                     media_type = CASE WHEN excluded.media_type != '' THEN excluded.media_type ELSE messages.media_type END,
-                    is_pinned = excluded.is_pinned,
+                    is_pinned = CASE WHEN ? THEN excluded.is_pinned ELSE messages.is_pinned END,
+                    post_author = CASE WHEN excluded.post_author != '' THEN excluded.post_author ELSE messages.post_author END,
+                    reply_to_msg_id = COALESCE(excluded.reply_to_msg_id, messages.reply_to_msg_id),
+                    reply_to_top_id = COALESCE(excluded.reply_to_top_id, messages.reply_to_top_id),
+                    topic_id = COALESCE(excluded.topic_id, messages.topic_id),
+                    grouped_id = COALESCE(excluded.grouped_id, messages.grouped_id),
+                    geo_json = CASE WHEN excluded.geo_json != '' THEN excluded.geo_json ELSE messages.geo_json END,
+                    contact_json = CASE WHEN excluded.contact_json != '' THEN excluded.contact_json ELSE messages.contact_json END,
+                    via_bot = CASE WHEN excluded.via_bot != '' THEN excluded.via_bot ELSE messages.via_bot END,
+                    fwd_from_id = COALESCE(excluded.fwd_from_id, messages.fwd_from_id),
+                    fwd_from_name = CASE WHEN excluded.fwd_from_name != '' THEN excluded.fwd_from_name ELSE messages.fwd_from_name END,
+                    fwd_from_post_id = COALESCE(excluded.fwd_from_post_id, messages.fwd_from_post_id),
+                    fwd_date = COALESCE(excluded.fwd_date, messages.fwd_date),
                     permalink = CASE WHEN excluded.permalink != '' THEN excluded.permalink ELSE messages.permalink END,
                     updated_at = excluded.updated_at
                 """,
@@ -1318,6 +1378,8 @@ class Database:
                     data.get("permalink") or "",
                     now,
                     now,
+                    # Only writers that know the pin state (MTProto) update it; t.me/s rows don't carry it.
+                    1 if "is_pinned" in data else 0,
                 ),
             )
 
@@ -1482,6 +1544,9 @@ class Database:
             "replies_desc": "m.replies_count DESC, m.date DESC",
         }
         order_sql = order_map.get(sort_by, order_map["date_desc"])
+        fallback_order_sql = order_sql
+        if sort_by == "relevance" and join_fts:
+            order_sql = "fts.rank, m.date DESC, m.msg_id DESC"
         where_sql = " AND ".join(where)
 
         try:
@@ -1508,17 +1573,34 @@ class Database:
                 rows = [dict(r) for r in await cur.fetchall()]
             return rows, total
         except sqlite3.OperationalError as exc:
-            err_lower = str(exc).lower()
-            is_fts_syntax = any(
-                tok in err_lower for tok in ("fts5", "syntax", "no such column", "unterminated")
-            )
-            if not q.strip() or not is_fts_syntax:
+            # Only FTS5 query problems degrade to LIKE; real DB errors (locked, I/O) must surface.
+            msg = str(exc).lower()
+            if not join_fts or not any(
+                k in msg for k in ("fts5", "syntax", "no such column", "unterminated", "special query", "malformed match")
+            ):
                 raise
-            like = f"%{q.strip()}%"
+            # Any FTS5 failure (syntax, special query, unknown column...) degrades to a plain LIKE search.
+            terms = _fallback_terms(q)
+            if not terms:
+                return [], 0
             fallback_where = [w for w in where if w != "messages_fts MATCH ?"]
             fallback_params = params[1:]
-            fallback_where.insert(0, "(m.text LIKE ? OR m.sender_name LIKE ? OR m.sender_username LIKE ?)")
-            fallback_params = [like, like, like] + fallback_params
+            search_cols = (
+                "m.text",
+                "m.ocr_text",
+                "m.transcript_text",
+                "m.translated_text",
+                "m.sender_name",
+                "m.sender_username",
+            )
+            term_clauses: list[str] = []
+            term_params: list[Any] = []
+            for term in terms:
+                like = f"%{_like_escape(term)}%"
+                term_clauses.append("(" + " OR ".join(f"{col} LIKE ? ESCAPE '\\'" for col in search_cols) + ")")
+                term_params.extend([like] * len(search_cols))
+            fallback_where.insert(0, "(" + " AND ".join(term_clauses) + ")")
+            fallback_params = term_params + fallback_params
             wsql = " AND ".join(fallback_where)
             async with self.conn.execute(
                 f"SELECT COUNT(*) AS cnt FROM messages m WHERE {wsql}", fallback_params
@@ -1534,7 +1616,7 @@ class Database:
                 LEFT JOIN chats c ON c.id = m.chat_id
                 LEFT JOIN media_files mf ON mf.id = m.media_id
                 WHERE {wsql}
-                ORDER BY {order_sql}
+                ORDER BY {fallback_order_sql}
                 LIMIT ? OFFSET ?
             """
             async with self.conn.execute(sql, fallback_params + [limit, offset]) as cur:
@@ -2133,7 +2215,7 @@ class Database:
         commit: bool = True,
     ) -> None:
         now = utcnow_iso()
-        clean_user = (target_username or "").lstrip("@").strip()
+        clean_user = (target_username or "").lstrip("@").strip().lower()
         if not clean_user:
             clean_user = (target_title or "unknown")[:64]
         async with self._write_guard(commit=commit):
@@ -2265,16 +2347,42 @@ class Database:
                 (chat_id, msg_id, model, len(vector), blob, utcnow_iso()),
             )
 
+    @staticmethod
+    def _score_embeddings(
+        query_vector: list[float],
+        q_norm: float,
+        rows: list[tuple[int, int, bytes]],
+        limit: int,
+    ) -> list[tuple[float, int, int]]:
+        """CPU-bound cosine scoring (run via asyncio.to_thread). Skips malformed / NaN / inf vectors."""
+        dims = len(query_vector)
+        fmt = f"<{dims}f"
+        scored: list[tuple[float, int, int]] = []
+        for cid, mid, blob in rows:
+            try:
+                vec = struct.unpack(fmt, blob)
+            except struct.error:
+                continue
+            v_norm = math.sqrt(sum(v * v for v in vec))
+            if not math.isfinite(v_norm) or v_norm <= 1e-12:
+                continue
+            cos = sum(a * b for a, b in zip(query_vector, vec)) / (q_norm * v_norm)
+            if not math.isfinite(cos):
+                continue
+            scored.append((cos, cid, mid))
+        return heapq.nlargest(limit, scored, key=lambda t: t[0])
+
     async def semantic_search(
         self,
         query_vector: list[float],
         chat_id: int | None = None,
         limit: int = 25,
+        model: str | None = None,
     ) -> list[dict[str, Any]]:
         if not query_vector:
             return []
         q_norm = math.sqrt(sum(x * x for x in query_vector))
-        if q_norm <= 1e-12:
+        if not math.isfinite(q_norm) or q_norm <= 1e-12:
             return []
 
         where = "WHERE me.dims = ?"
@@ -2282,27 +2390,23 @@ class Database:
         if chat_id is not None:
             where += " AND me.chat_id = ?"
             params.append(chat_id)
+        if model:
+            where += " AND me.model = ?"
+            params.append(model)
 
+        # JOIN messages so orphaned embeddings can never consume top-k slots.
         async with self.conn.execute(
-            f"SELECT me.chat_id, me.msg_id, me.vector_blob FROM message_embeddings me {where}",
+            f"""
+            SELECT me.chat_id, me.msg_id, me.vector_blob
+            FROM message_embeddings me
+            JOIN messages m ON m.chat_id = me.chat_id AND m.msg_id = me.msg_id
+            {where}
+            """,
             params,
         ) as cur:
-            rows = await cur.fetchall()
+            rows = [(int(r["chat_id"]), int(r["msg_id"]), r["vector_blob"]) for r in await cur.fetchall()]
 
-        scored: list[tuple[float, int, int]] = []
-        dims = len(query_vector)
-        fmt = f"<{dims}f"
-        for r in rows:
-            vec = struct.unpack(fmt, r["vector_blob"])
-            v_norm = math.sqrt(sum(v * v for v in vec))
-            if v_norm <= 1e-12:
-                continue
-            dot = sum(a * b for a, b in zip(query_vector, vec))
-            cos = dot / (q_norm * v_norm)
-            scored.append((cos, int(r["chat_id"]), int(r["msg_id"])))
-
-        scored.sort(key=lambda t: t[0], reverse=True)
-        top = scored[:limit]
+        top = await asyncio.to_thread(self._score_embeddings, query_vector, q_norm, rows, limit)
         if not top:
             return []
 
@@ -2334,15 +2438,20 @@ class Database:
         query_vector: list[float] | None,
         chat_id: int | None = None,
         limit: int = 30,
+        model: str | None = None,
     ) -> list[dict[str, Any]]:
         """Combine FTS5 keyword matches and vector cosine similarity using Reciprocal Rank Fusion."""
         fts_items: list[dict[str, Any]] = []
         if query.strip():
-            fts_items, _ = await self.search_messages(q=query, chat_id=chat_id, limit=max(limit, 40))
+            fts_items, _ = await self.search_messages(
+                q=query, chat_id=chat_id, sort_by="relevance", limit=max(limit, 40)
+            )
 
         sem_items: list[dict[str, Any]] = []
         if query_vector:
-            sem_items = await self.semantic_search(query_vector=query_vector, chat_id=chat_id, limit=max(limit, 40))
+            sem_items = await self.semantic_search(
+                query_vector=query_vector, chat_id=chat_id, limit=max(limit, 40), model=model
+            )
 
         if not sem_items:
             for idx, m in enumerate(fts_items[:limit]):
@@ -2417,6 +2526,7 @@ class Database:
             SELECT m.chat_id, m.reactions_json
             FROM messages m
             WHERE m.date >= date('now', ?)
+              AND m.is_service = 0
               AND m.reactions_json IS NOT NULL
               AND m.reactions_json NOT IN ('', '[]')
               {react_where}

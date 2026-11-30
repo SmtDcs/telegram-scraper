@@ -19,6 +19,7 @@ from rich.table import Table
 from .accounts import AccountManager
 from .ai_engine import AIEngine
 from .config import settings
+from .credentials import CredentialError, parse_telegram_app
 from .db import Database
 from .exporter import Exporter
 from .listener import LiveMonitor
@@ -147,8 +148,8 @@ def serve(
 @auth_app.command("add")
 def auth_add(
     name: str = typer.Option(..., prompt="Account label (e.g. main)"),
-    api_id: int = typer.Option(..., prompt="Telegram api_id (from my.telegram.org)"),
-    api_hash: str = typer.Option(..., prompt="Telegram api_hash", hide_input=True),
+    api_id: Optional[int] = typer.Option(None, help="Telegram api_id (default: the saved app or TG_API_ID)"),
+    api_hash: Optional[str] = typer.Option(None, help="Telegram api_hash (default: the saved app or TG_API_HASH)"),
     phone: str = typer.Option("", prompt="Phone with country code (+90...) [blank for QR]"),
     proxy: str = typer.Option("", help="Optional proxy URL (socks5://user:pass@host:port)"),
 ) -> None:
@@ -157,8 +158,33 @@ def auth_add(
     async def _do():
         db, accounts, *_ = await _ctx()
         try:
+            app_id, app_hash = api_id, api_hash
+            if not (app_id and app_hash):
+                saved = settings.telegram_app()
+                if saved:
+                    app_id, app_hash = saved
+                    console.print(f"[dim]Using saved Telegram app (api_id {app_id}).[/dim]")
+                else:
+                    console.print(
+                        "Open https://my.telegram.org/apps, sign in, create an app if needed, then copy the page "
+                        "(or just the api_id and api_hash) and paste it below. Finish with an empty line."
+                    )
+                    lines: list[str] = []
+                    while True:
+                        line = input()
+                        if not line.strip():
+                            break
+                        lines.append(line)
+                    try:
+                        parsed = parse_telegram_app("\n".join(lines))
+                    except CredentialError as exc:
+                        console.print(f"[red]{exc}[/red]")
+                        raise typer.Exit(code=1) from exc
+                    app_id, app_hash = parsed.api_id, parsed.api_hash
+                    await db.set_settings({"tg_api_id": app_id, "tg_api_hash": app_hash})
+                    console.print(f"[green]Saved Telegram app (api_id {app_id}); later accounts reuse it.[/green]")
             acc = await accounts.create_account(
-                name=name, api_id=api_id, api_hash=api_hash, phone=phone, proxy_url=proxy, is_default=True
+                name=name, api_id=app_id, api_hash=app_hash, phone=phone, proxy_url=proxy, is_default=True
             )
             aid = int(acc["id"])
             if phone.strip():
@@ -1025,6 +1051,7 @@ def ai_semantic_search_cmd(
     query: str = typer.Argument(..., help="Natural language semantic + keyword query"),
     chat_id: Optional[int] = typer.Option(None, "--chat-id", "-c"),
     limit: int = typer.Option(20, "--limit", "-n"),
+    as_json: bool = typer.Option(True, "--json/--no-json", help="Output JSON (default; accepted for agent compatibility)"),
 ) -> None:
     """Hybrid semantic + FTS5 search over scraped messages."""
 

@@ -1,16 +1,5 @@
 import React, { useEffect, useState } from "react";
-import {
-  AlertTriangle,
-  Download,
-  FileDown,
-  FolderSearch,
-  Globe,
-  MessageSquare,
-  Plus,
-  Radio,
-  Trash2,
-  Users,
-} from "lucide-react";
+import { AlertTriangle, FolderSearch, Radio, Trash2 } from "lucide-react";
 import { AccountItem, apiFetch, ChatItem, DialogItem, formatDate } from "../api";
 
 interface Props {
@@ -105,7 +94,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
           account_id: chosenAcc ? Number(chosenAcc) : null,
         }),
       });
-      notify(`Hedef eklendi: ${chat.title}`);
+      notify(`Eklendi: ${chat.title}`);
       setTargetInput("");
       load();
     } catch (e: any) {
@@ -121,7 +110,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
         method: "POST",
         body: JSON.stringify({ target: publicInput.trim(), limit: publicLimit, download_media: publicMedia }),
       });
-      notify("API anahtarsız herkese açık kanal kazıma işi başlatıldı!");
+      notify("Açık kanalı arşivleme işi başladı. İlerlemeyi İşler sayfasından izleyebilirsin.");
       setPublicInput("");
       setTimeout(load, 1500);
     } catch (err: any) {
@@ -143,7 +132,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
           proxy_url: publicModalOpts.proxy_url.trim(),
         }),
       });
-      notify(`@${publicModal.username || publicModal.title} güncelleme işi kuyruğa alındı!`);
+      notify(`@${publicModal.username || publicModal.title} güncelleme işi başladı.`);
       setPublicModal(null);
       setTimeout(load, 1500);
     } catch (err: any) {
@@ -157,7 +146,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
       dialogAccountId ||
       String((accounts.find((a) => a.status === "connected") || accounts[0])?.id || "");
     if (!selectedId) {
-      notify("Önce Hesaplar sekmesinden bir MTProto hesabı bağla.", "err");
+      notify("Önce Hesaplar sayfasından bir Telegram hesabı bağla.", "err");
       return;
     }
     setDialogAccountId(selectedId);
@@ -220,7 +209,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
           harvest_senders: msgOpts.harvest_senders,
         }),
       });
-      notify(`${scrapeModal.title} için mesaj kazıma işi kuyruğa alındı!`);
+      notify(`${scrapeModal.title} için mesajları arşivleme işi başladı.`);
       setScrapeModal(null);
     } catch (e: any) {
       notify(e.message, "err");
@@ -230,7 +219,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
   const submitScrapeMembers = async () => {
     if (!memModal) return;
     if (memOpts.aggressive && !memOpts.confirm_danger) {
-      notify("Agresif tarama için risk onay kutusunu işaretlemelisin.", "err");
+      notify("Agresif tarama için risk onayını işaretlemen gerekiyor.", "err");
       return;
     }
     try {
@@ -245,7 +234,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
           download_avatars: memOpts.download_avatars,
         }),
       });
-      notify(`${memModal.title} için üye/admin kazıma işi başlatıldı!`);
+      notify(`${memModal.title} için üye ve yönetici listesini çekme işi başladı.`);
       setMemModal(null);
     } catch (e: any) {
       notify(e.message, "err");
@@ -261,7 +250,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
           limit: 200,
         }),
       });
-      notify(`${c.title} için eksik medyaları indirme işi başlatıldı!`);
+      notify(`${c.title} için eksik medyayı indirme işi başladı.`);
     } catch (e: any) {
       notify(e.message, "err");
     }
@@ -292,31 +281,38 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
   const accountLabel = (a: AccountItem) =>
     `${a.name}${a.username ? ` (@${a.username})` : ""} · ${a.status}`;
 
+  const inputCls =
+    "bg-slate-950 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-sky-500";
+  const rowBtn =
+    "text-sm text-sky-400 hover:underline underline-offset-4 inline-flex items-center gap-1 cursor-pointer";
+
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* MTProto Target Add */}
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-semibold text-white flex items-center gap-2">
-              <Plus className="w-4 h-4 text-sky-400" /> MTProto Hedef Ekle (Özel & Açık)
-            </h3>
+    <div className="space-y-10">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Add with a connected account */}
+        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-lg font-semibold text-white">Kanal veya grup ekle</h3>
             <button
               onClick={() => browseDialogs()}
-              className="inline-flex items-center gap-1.5 text-xs bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 px-3 py-1.5 rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-sm text-sky-400 hover:underline underline-offset-4 cursor-pointer"
             >
-              <FolderSearch className="w-3.5 h-3.5" /> Katıldığım Sohbetleri Tara
+              <FolderSearch className="w-3.5 h-3.5" /> Katıldığım sohbetlerden seç
             </button>
           </div>
+          <p className="text-sm text-slate-400">
+            Gizli kanallar ve gruplar için. Bağlı bir Telegram hesabı kullanılır.
+          </p>
           <div className="flex flex-wrap gap-2">
             {accounts.length > 0 && (
               <select
                 value={resolveAccountId}
                 onChange={(e) => setResolveAccountId(e.target.value)}
-                title="Hedef çözecek MTProto hesabı"
-                className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white max-w-44"
+                title="Hangi hesapla eklensin"
+                aria-label="Hesap"
+                className={`${inputCls} px-2.5 py-2 text-sm max-w-full sm:max-w-48`}
               >
-                <option value="">Varsayılan Hesap</option>
+                <option value="">Varsayılan hesap</option>
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {accountLabel(a)}
@@ -327,64 +323,69 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
             <input
               value={targetInput}
               onChange={(e) => setTargetInput(e.target.value)}
-              placeholder="@kullanici, t.me/+davet, veya -100123456789"
-              className="flex-1 min-w-44 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white"
+              placeholder="@kullanici, t.me/+davet veya -100123456789"
+              aria-label="Kanal veya grup"
+              className={`${inputCls} flex-1 min-w-44 px-3.5 py-2 text-sm`}
             />
             <button
               onClick={() => targetInput.trim() && resolveTarget(targetInput.trim())}
               className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-4 py-2 rounded-xl cursor-pointer"
             >
-              Çöz & Ekle
+              Ekle
             </button>
           </div>
-        </div>
+        </section>
 
-        {/* Zero-auth Public Channel Scraper */}
-        <form onSubmit={runPublic} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
-          <h3 className="font-semibold text-white flex items-center gap-2">
-            <Globe className="w-4 h-4 text-emerald-400" /> API Anahtarsız Herkese Açık Kanal Kazı (t.me/s)
-          </h3>
-          <div className="flex flex-wrap gap-2">
+        {/* Public channel, no account */}
+        <form onSubmit={runPublic} className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3">
+          <h3 className="text-lg font-semibold text-white">Açık kanalı arşivle</h3>
+          <p className="text-sm text-slate-400">Hesap gerekmez. Yalnız t.me/s ile görünen açık kanallarda çalışır.</p>
+          <div className="flex flex-wrap items-center gap-2">
             <input
               value={publicInput}
               onChange={(e) => setPublicInput(e.target.value)}
-              placeholder="@telegram veya t.me/kanal"
-              className="flex-1 min-w-44 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white"
+              placeholder="@telegram veya t.me/kanaladi"
+              aria-label="Açık kanal"
+              className={`${inputCls} flex-1 min-w-44 px-3.5 py-2 text-sm`}
             />
             <input
               type="number"
               value={publicLimit}
               onChange={(e) => setPublicLimit(Number(e.target.value))}
-              className="w-24 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
-              title="Mesaj limiti"
+              className={`${inputCls} w-24 px-3 py-2 text-sm`}
+              title="En fazla kaç mesaj"
+              aria-label="Mesaj sayısı"
             />
-            <label className="flex items-center gap-1.5 text-xs text-slate-300 px-1">
+            <label className="flex items-center gap-1.5 text-sm text-slate-300 px-1">
               <input
                 type="checkbox"
                 checked={publicMedia}
                 onChange={(e) => setPublicMedia(e.target.checked)}
-                className="accent-emerald-500"
+                className="accent-sky-500"
               />
               Medya
             </label>
-            <button className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm px-4 py-2 rounded-xl cursor-pointer">
-              Başlat
+            <button className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-4 py-2 rounded-xl cursor-pointer">
+              Arşivle
             </button>
           </div>
         </form>
       </div>
 
-      {/* Dialog Browser Drawer */}
+      {/* Dialog browser */}
       {showDialogs && (
-        <div className="rounded-2xl border border-sky-500/30 bg-slate-900 p-5 space-y-3">
+        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="font-semibold text-white">Katıldığın Telegram Kanalları ve Grupları ({dialogs.length})</h3>
+            <h3 className="text-lg font-semibold text-white">
+              Katıldığın kanallar ve gruplar <span className="text-slate-500 font-normal">({dialogs.length})</span>
+            </h3>
             <div className="flex flex-wrap items-center gap-2">
               {accounts.length > 0 && (
                 <select
                   value={dialogAccountId}
                   onChange={(e) => browseDialogs(e.target.value)}
-                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  aria-label="Hesap"
+                  className={`${inputCls} rounded-lg px-2.5 py-1.5 text-sm max-w-full`}
                 >
                   {accounts.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -396,18 +397,19 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
               <input
                 value={dialogSearch}
                 onChange={(e) => setDialogSearch(e.target.value)}
-                placeholder="Sohbet ara..."
-                className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                placeholder="Sohbet ara"
+                aria-label="Sohbet ara"
+                className={`${inputCls} rounded-lg px-3 py-1.5 text-sm`}
               />
-              <button onClick={() => setShowDialogs(false)} className="text-xs text-slate-400 hover:text-white cursor-pointer">
+              <button onClick={() => setShowDialogs(false)} className="text-sm text-slate-400 hover:text-white cursor-pointer">
                 Kapat
               </button>
             </div>
           </div>
           {loadingDialogs ? (
-            <p className="text-sm text-slate-400">Telegram dialogları yükleniyor...</p>
+            <p className="text-sm text-slate-400">Sohbetler Telegram’dan yükleniyor.</p>
           ) : (
-            <div className="max-h-72 overflow-y-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+            <ul className="max-h-72 overflow-y-auto divide-y divide-slate-800 border-t border-slate-800">
               {dialogs
                 .filter(
                   (d) =>
@@ -416,97 +418,94 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                     d.username.toLowerCase().includes(dialogSearch.toLowerCase())
                 )
                 .map((d) => (
-                  <div key={d.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-slate-800">
-                    <div className="min-w-0 pr-2">
-                      <div className="text-xs font-medium text-white truncate">{d.title}</div>
-                      <div className="text-[11px] text-slate-400">
-                        {d.chat_type} {d.username ? `· @${d.username}` : ""} {d.participants_count ? `· ${d.participants_count} üye` : ""}
+                  <li key={d.id} className="flex items-center justify-between gap-3 py-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-white truncate">{d.title}</div>
+                      <div className="text-xs text-slate-500">
+                        {d.chat_type} {d.username ? `· @${d.username}` : ""}{" "}
+                        {d.participants_count ? `· ${d.participants_count} üye` : ""}
                       </div>
                     </div>
-                    <button
-                      onClick={() => resolveTarget(String(d.id), dialogAccountId)}
-                      className="shrink-0 text-xs bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 px-2.5 py-1 rounded-lg cursor-pointer"
-                    >
+                    <button onClick={() => resolveTarget(String(d.id), dialogAccountId)} className={`${rowBtn} shrink-0`}>
                       Ekle
                     </button>
-                  </div>
+                  </li>
                 ))}
-            </div>
+            </ul>
           )}
-        </div>
+        </section>
       )}
 
-      {/* Targets Table */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 overflow-hidden">
+      {/* Archived channels and groups */}
+      <section>
+        <h3 className="text-lg font-semibold text-white mb-3">
+          Eklenen kanallar ve gruplar <span className="text-slate-500 font-normal">({chats.length})</span>
+        </h3>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-950/80 text-xs uppercase text-slate-400 border-b border-slate-800">
+          <table className="w-full min-w-[920px] text-left text-sm">
+            <thead className="text-xs text-slate-500 border-y border-slate-800">
               <tr>
-                <th className="px-4 py-3">Hedef</th>
-                <th className="px-4 py-3">Tür</th>
-                <th className="px-4 py-3">İstatistik</th>
-                <th className="px-4 py-3">Canlı</th>
-                <th className="px-4 py-3">Son Kazıma</th>
-                <th className="px-4 py-3 text-right">İşlemler</th>
+                <th className="px-3 py-2.5 font-medium">Kanal veya grup</th>
+                <th className="px-3 py-2.5 font-medium">Tür</th>
+                <th className="px-3 py-2.5 font-medium">Arşivde</th>
+                <th className="px-3 py-2.5 font-medium">Canlı izleme</th>
+                <th className="px-3 py-2.5 font-medium">Son arşivleme</th>
+                <th className="px-3 py-2.5 font-medium text-right">İşlemler</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
+            <tbody className="divide-y divide-slate-800">
               {chats.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
-                    Henüz kayıtlı hedef yok. Yukarıdan bir kanal ekle veya herkese açık kazıma başlat.
+                  <td colSpan={6} className="px-3 py-10 text-slate-500">
+                    Henüz kanal veya grup yok. Yukarıdan bir tane ekle ya da açık bir kanalı arşivle.
                   </td>
                 </tr>
               ) : (
                 chats.map((c) => {
                   const isPublicWeb = c.chat_type === "public_web";
                   return (
-                    <tr key={c.id} className="hover:bg-slate-800/30">
-                      <td className="px-4 py-3">
+                    <tr key={c.id} className="hover:bg-slate-900">
+                      <td className="px-3 py-3">
                         <button
                           onClick={() => onNavigate("messages", { chatId: c.id })}
                           className="text-left group cursor-pointer"
                         >
-                          <div className="font-semibold text-white group-hover:text-sky-400 flex items-center gap-1.5">
+                          <div className="font-semibold text-white group-hover:underline underline-offset-4 flex items-center gap-2">
                             {c.title}
-                            {c.is_forum ? (
-                              <span className="text-[10px] bg-violet-500/20 text-violet-300 px-1.5 py-0.5 rounded">FORUM</span>
-                            ) : null}
+                            {c.is_forum ? <span className="text-xs font-normal text-violet-400">Forum</span> : null}
                           </div>
-                          <div className="text-xs text-slate-400">
+                          <div className="text-xs text-slate-500">
                             {c.username ? `@${c.username}` : `ID: ${c.id}`}
-                            {c.participants_count ? ` · ${c.participants_count.toLocaleString("tr-TR")} abone/üye` : ""}
+                            {c.participants_count ? ` · ${c.participants_count.toLocaleString("tr-TR")} abone veya üye` : ""}
                           </div>
                         </button>
                       </td>
-                      <td className="px-4 py-3">
-                        <span className="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded-md">{c.chat_type}</span>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-300">
+                      <td className="px-3 py-3 text-xs text-slate-400">{c.chat_type}</td>
+                      <td className="px-3 py-3 text-sm text-slate-300">
                         <div>{c.message_count.toLocaleString("tr-TR")} mesaj</div>
-                        <div className="text-slate-500">
+                        <div className="text-xs text-slate-500">
                           {c.scraped_members_count} üye · {c.media_count} medya
                         </div>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3">
                         <button
                           disabled={isPublicWeb}
-                          title={isPublicWeb ? "Sadece MTProto" : c.monitor_live ? "Canlı izlemeyi kapat" : "Canlı izlemeyi aç"}
+                          title={isPublicWeb ? "Canlı izleme için bağlı hesap gerekir" : c.monitor_live ? "Canlı izlemeyi kapat" : "Canlı izlemeyi aç"}
                           onClick={() => toggleLive(c)}
                           className={`inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full ${
                             isPublicWeb
-                              ? "bg-slate-900 text-slate-600 cursor-not-allowed opacity-60"
+                              ? "text-slate-500 cursor-not-allowed"
                               : c.monitor_live
                               ? "bg-emerald-500/20 text-emerald-300 cursor-pointer"
                               : "bg-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer"
                           }`}
                         >
-                          <Radio className="w-3 h-3" /> {isPublicWeb ? "MTProto" : c.monitor_live ? "Açık" : "Kapalı"}
+                          <Radio className="w-3 h-3" /> {isPublicWeb ? "Hesap gerekir" : c.monitor_live ? "Açık" : "Kapalı"}
                         </button>
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-400">{formatDate(c.last_scraped_at)}</td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                      <td className="px-3 py-3 text-xs text-slate-400">{formatDate(c.last_scraped_at)}</td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center justify-end gap-x-4 whitespace-nowrap">
                           {isPublicWeb ? (
                             <button
                               onClick={() => {
@@ -518,30 +517,24 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                                   proxy_url: "",
                                 });
                               }}
-                              className="text-xs bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                              className={rowBtn}
                             >
-                              <Download className="w-3.5 h-3.5" /> Güncelle
+                              Güncelle
                             </button>
                           ) : (
                             <>
-                              <button
-                                onClick={() => openScrapeModal(c)}
-                                className="text-xs bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <MessageSquare className="w-3.5 h-3.5" /> Mesaj Kazı
+                              <button onClick={() => openScrapeModal(c)} className={rowBtn}>
+                                Mesajları arşivle
                               </button>
-                              <button
-                                onClick={() => openMemModal(c)}
-                                className="text-xs bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Users className="w-3.5 h-3.5" /> Üye Kazı
+                              <button onClick={() => openMemModal(c)} className={rowBtn}>
+                                Üyeleri çek
                               </button>
                               <button
                                 onClick={() => triggerDownloadMissingMedia(c)}
-                                className="text-xs bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                                className={rowBtn}
                                 title="Daha önce indirilmemiş medyaları indir"
                               >
-                                <FileDown className="w-3.5 h-3.5" /> Eksik Medyaları İndir
+                                Eksik medyayı indir
                               </button>
                             </>
                           )}
@@ -549,11 +542,12 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                             onClick={async () => {
                               if (!confirm(`'${c.title}' ve tüm verileri silinsin mi?`)) return;
                               await apiFetch(`/api/chats/${c.id}`, { method: "DELETE" });
-                              notify("Hedef silindi.");
+                              notify("Silindi.");
                               load();
                             }}
                             className="text-rose-400 hover:bg-rose-500/10 p-1.5 rounded-lg cursor-pointer"
-                            title="Hedefi Sil"
+                            title="Sil"
+                            aria-label="Sil"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -566,18 +560,18 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
 
       {/* Public Web Update Modal */}
       {publicModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <form onSubmit={submitPublicUpdate} className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
             <h3 className="text-lg font-semibold text-white">
-              Açık Kanal Güncelle · @{publicModal.username || publicModal.title}
+              Açık kanalı güncelle · @{publicModal.username || publicModal.title}
             </h3>
             <div className="space-y-3 text-sm">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Mesaj Limiti</label>
+                <label className="block text-xs text-slate-400 mb-1">En fazla mesaj</label>
                 <input
                   type="number"
                   min={1}
@@ -588,11 +582,11 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Proxy URL (opsiyonel)</label>
+                <label className="block text-xs text-slate-400 mb-1">Proxy adresi (isteğe bağlı)</label>
                 <input
                   value={publicModalOpts.proxy_url}
                   onChange={(e) => setPublicModalOpts({ ...publicModalOpts, proxy_url: e.target.value })}
-                  placeholder="http://user:pass@host:8080 veya socks5://..."
+                  placeholder="http://kullanici:parola@sunucu:8080 veya socks5://..."
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
                 />
               </div>
@@ -601,7 +595,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                   type="checkbox"
                   checked={publicModalOpts.download_media}
                   onChange={(e) => setPublicModalOpts({ ...publicModalOpts, download_media: e.target.checked })}
-                  className="accent-emerald-500"
+                  className="accent-sky-500"
                 />
                 Medya dosyalarını indir
               </label>
@@ -610,9 +604,9 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                   type="checkbox"
                   checked={publicModalOpts.resume_backfill}
                   onChange={(e) => setPublicModalOpts({ ...publicModalOpts, resume_backfill: e.target.checked })}
-                  className="accent-emerald-500"
+                  className="accent-sky-500"
                 />
-                Kaldığı yerden geçmişe devam et (backfill)
+                Kaldığı yerden eski mesajlara devam et
               </label>
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -621,10 +615,10 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                 onClick={() => setPublicModal(null)}
                 className="px-4 py-2 text-sm text-slate-400 hover:text-white cursor-pointer"
               >
-                İptal
+                Vazgeç
               </button>
-              <button className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-5 py-2 rounded-xl text-sm cursor-pointer">
-                Kazımayı Başlat
+              <button className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-5 py-2 rounded-xl text-sm cursor-pointer">
+                Güncelle
               </button>
             </div>
           </form>
@@ -635,16 +629,16 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
       {scrapeModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <h3 className="text-lg font-semibold text-white">Mesaj Kazı · {scrapeModal.title}</h3>
+            <h3 className="text-lg font-semibold text-white">Mesajları arşivle · {scrapeModal.title}</h3>
             {accounts.length > 0 && (
               <div>
-                <label className="block text-xs text-slate-400 mb-1">MTProto Hesabı</label>
+                <label className="block text-xs text-slate-400 mb-1">Telegram hesabı</label>
                 <select
                   value={msgOpts.account_id}
                   onChange={(e) => setMsgOpts({ ...msgOpts, account_id: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
                 >
-                  <option value="">Otomatik (Sağlıklı / Varsayılan)</option>
+                  <option value="">Otomatik (sağlıklı veya varsayılan hesap)</option>
                   {accounts.map((a) => (
                     <option key={a.id} value={a.id}>
                       {accountLabel(a)}
@@ -655,7 +649,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
             )}
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Mesaj Limiti</label>
+                <label className="block text-xs text-slate-400 mb-1">En fazla mesaj</label>
                 <input
                   type="number"
                   value={msgOpts.limit}
@@ -664,7 +658,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Max Medya (MB)</label>
+                <label className="block text-xs text-slate-400 mb-1">En büyük medya (MB)</label>
                 <input
                   type="number"
                   value={msgOpts.max_media_mb}
@@ -673,7 +667,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Başlangıç Tarihi</label>
+                <label className="block text-xs text-slate-400 mb-1">Başlangıç tarihi</label>
                 <input
                   type="date"
                   value={msgOpts.date_from}
@@ -682,7 +676,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Bitiş Tarihi</label>
+                <label className="block text-xs text-slate-400 mb-1">Bitiş tarihi</label>
                 <input
                   type="date"
                   value={msgOpts.date_to}
@@ -694,13 +688,13 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
 
             {topics.length > 0 && (
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Forum Başlığı (opsiyonel)</label>
+                <label className="block text-xs text-slate-400 mb-1">Forum başlığı (isteğe bağlı)</label>
                 <select
                   value={msgOpts.topic_id}
                   onChange={(e) => setMsgOpts({ ...msgOpts, topic_id: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
                 >
-                  <option value="">Tüm Başlıklar</option>
+                  <option value="">Tüm başlıklar</option>
                   {topics.map((t) => (
                     <option key={t.topic_id} value={t.topic_id}>
                       #{t.topic_id} · {t.title}
@@ -724,7 +718,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                   }
                   className="accent-sky-500"
                 />
-                Artımlı (sadece yeni mesajlar)
+                Yalnız yeni mesajlar
               </label>
               <label className="flex items-center gap-2">
                 <input
@@ -739,7 +733,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                   }
                   className="accent-sky-500"
                 />
-                Kaldığı yerden geçmişe devam et
+                Kaldığı yerden eski mesajlara devam et
               </label>
               <label className="flex items-center gap-2">
                 <input
@@ -748,7 +742,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                   onChange={(e) => setMsgOpts({ ...msgOpts, include_comments: e.target.checked })}
                   className="accent-sky-500"
                 />
-                Kanal yorumlarını da çek
+                Kanal yorumlarını da al
               </label>
               <label className="flex items-center gap-2">
                 <input
@@ -766,13 +760,13 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                   onChange={(e) => setMsgOpts({ ...msgOpts, harvest_senders: e.target.checked })}
                   className="accent-sky-500"
                 />
-                Gönderen profillerini topla
+                Gönderen profillerini de kaydet
               </label>
             </div>
 
             {msgOpts.download_media && (
               <div>
-                <div className="text-xs text-slate-400 mb-1.5">Medya Türü Filtresi (boş = hepsi)</div>
+                <div className="text-xs text-slate-400 mb-1.5">Hangi medya türleri (hiçbiri seçilmezse hepsi)</div>
                 <div className="flex flex-wrap gap-1.5">
                   {MEDIA_TYPE_OPTIONS.map((t) => (
                     <button
@@ -794,10 +788,10 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
 
             <div className="flex justify-end gap-2 pt-2">
               <button onClick={() => setScrapeModal(null)} className="px-4 py-2 text-sm text-slate-400 cursor-pointer">
-                İptal
+                Vazgeç
               </button>
               <button onClick={submitScrapeMessages} className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-5 py-2 rounded-xl text-sm cursor-pointer">
-                Kazımayı Başlat
+                Arşivlemeyi başlat
               </button>
             </div>
           </div>
@@ -808,16 +802,16 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
       {memModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
-            <h3 className="text-lg font-semibold text-white">Üye & Admin Kazı · {memModal.title}</h3>
+            <h3 className="text-lg font-semibold text-white">Üyeleri çek · {memModal.title}</h3>
             {accounts.length > 0 && (
               <div>
-                <label className="block text-xs text-slate-400 mb-1">MTProto Hesabı</label>
+                <label className="block text-xs text-slate-400 mb-1">Telegram hesabı</label>
                 <select
                   value={memOpts.account_id}
                   onChange={(e) => setMemOpts({ ...memOpts, account_id: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
                 >
-                  <option value="">Otomatik (Sağlıklı / Varsayılan)</option>
+                  <option value="">Otomatik (sağlıklı veya varsayılan hesap)</option>
                   {accounts.map((a) => (
                     <option key={a.id} value={a.id}>
                       {accountLabel(a)}
@@ -827,7 +821,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
               </div>
             )}
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Maksimum Üye</label>
+              <label className="block text-xs text-slate-400 mb-1">En fazla üye</label>
               <input
                 type="number"
                 value={memOpts.limit}
@@ -849,20 +843,18 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                   }
                   className="accent-rose-500"
                 />
-                Agresif a-z / 0-9 tarama (10.000+ büyük gruplar için)
+                Agresif tarama: a-z ve 0-9 ile ara (10.000+ üyeli büyük gruplar için)
               </label>
 
               {memOpts.aggressive && (
                 <div className="rounded-xl border border-rose-500/50 bg-rose-950/60 p-3 space-y-2 text-rose-200">
                   <div className="flex items-center gap-2 font-semibold text-rose-300">
                     <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
-                    Telegram Ban / Dondurma Riski Uyarısı
+                    Telegram hesabı engelleyebilir
                   </div>
                   <p className="text-[11px] leading-relaxed text-rose-200/90">
-                    Agresif <code className="text-rose-100">a-z / 0-9</code> üye taraması Telegram anti-spam sistemini
-                    tetikleyebilir; hesabın <code className="text-rose-100">FloodWait</code>,{" "}
-                    <code className="text-rose-100">PeerFlood</code> veya kalıcı hesap dondurma/ban riski taşır. Ana
-                    hesabında kullanma!
+                    Bu tarama Telegram’ın spam korumasını tetikleyebilir. Hesabın geçici olarak bekletilebilir (<code className="text-rose-100">FloodWait</code>,{" "}
+                    <code className="text-rose-100">PeerFlood</code>) ya da kalıcı olarak dondurulabilir. Asıl hesabınla kullanma.
                   </p>
                   <label className="flex items-center gap-2 pt-1 font-medium text-rose-100 cursor-pointer">
                     <input
@@ -871,7 +863,7 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                       onChange={(e) => setMemOpts({ ...memOpts, confirm_danger: e.target.checked })}
                       className="accent-rose-500"
                     />
-                    Ban/dondurma riskini anlıyorum, onaylıyorum
+                    Hesabın engellenebileceğini anlıyorum
                   </label>
                 </div>
               )}
@@ -881,30 +873,30 @@ export default function TargetsPage({ notify, onNavigate }: Props) {
                   type="checkbox"
                   checked={memOpts.fetch_bio}
                   onChange={(e) => setMemOpts({ ...memOpts, fetch_bio: e.target.checked })}
-                  className="accent-violet-500"
+                  className="accent-sky-500"
                 />
-                Kullanıcı biyografilerini (bio) çek (yavaş, güvenli hızda)
+                Kişilerin biyografilerini de al (yavaş ama güvenli)
               </label>
               <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
                   checked={memOpts.download_avatars}
                   onChange={(e) => setMemOpts({ ...memOpts, download_avatars: e.target.checked })}
-                  className="accent-violet-500"
+                  className="accent-sky-500"
                 />
                 Profil fotoğraflarını indir
               </label>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button onClick={() => setMemModal(null)} className="px-4 py-2 text-sm text-slate-400 cursor-pointer">
-                İptal
+                Vazgeç
               </button>
               <button
                 disabled={memOpts.aggressive && !memOpts.confirm_danger}
                 onClick={submitScrapeMembers}
-                className="bg-violet-500 hover:bg-violet-400 text-white font-semibold px-5 py-2 rounded-xl text-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-5 py-2 rounded-xl text-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                Üyeleri Çek
+                Üyeleri çek
               </button>
             </div>
           </div>

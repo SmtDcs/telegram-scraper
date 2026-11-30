@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Bot, Check, Copy, Terminal, X } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { apiFetch, SetupInfo } from "../api";
 import { Lang, t } from "../i18n";
 
@@ -31,10 +31,10 @@ export default function McpModal({ open, onClose, lang, notify }: Props) {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
-      notify(t(lang, "Kopyalandı!", "Copied to clipboard!"));
+      notify(t(lang, "Kopyalandı.", "Copied to clipboard."));
       setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 2000);
     } catch {
-      notify(t(lang, "Pano kopyalama başarısız", "Copy failed"), "err");
+      notify(t(lang, "Kopyalanamadı. Metni elle seçip kopyala.", "Copy failed. Select the text and copy it by hand."), "err");
     }
   };
 
@@ -53,18 +53,15 @@ export default function McpModal({ open, onClose, lang, notify }: Props) {
       <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-6 space-y-4 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-sky-500/15 text-sky-400 flex items-center justify-center shrink-0">
-              <Bot className="w-5 h-5" />
-            </div>
             <div>
-              <h3 className="text-base font-semibold text-white">
-                {t(lang, "AI Ajanına Bağla (MCP — 18 Araç)", "Connect AI Agent (MCP — 18 Tools)")}
+              <h3 className="text-lg font-semibold text-white">
+                {t(lang, "Yapay zekâ ajanına bağla (MCP)", "Connect an AI agent (MCP)")}
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="mt-1 text-sm text-slate-400">
                 {t(
                   lang,
-                  "Tek tıkla kopyala; Claude Code, Cursor, Codex veya Antigravity'ye yapıştır ve ajanına 'Telegram kanalını kazı' de.",
-                  "Copy in one click, paste into Claude Code, Cursor, Codex, or Antigravity, and ask your agent to scrape Telegram."
+                  "Aşağıdakini kopyalayıp Claude Code, Cursor, Codex veya Antigravity'ye yapıştır. Ajanın 18 aracı kullanarak Telegram kanallarını arşivleyebilir.",
+                  "Copy the snippet below into Claude Code, Cursor, Codex or Antigravity. Your agent can then archive Telegram channels using 18 tools."
                 )}
               </p>
             </div>
@@ -72,7 +69,7 @@ export default function McpModal({ open, onClose, lang, notify }: Props) {
           <button
             onClick={onClose}
             className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
-            aria-label="Close"
+            aria-label={t(lang, "Kapat", "Close")}
           >
             <X className="w-5 h-5" />
           </button>
@@ -88,7 +85,7 @@ export default function McpModal({ open, onClose, lang, notify }: Props) {
                 : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
             }`}
           >
-            Claude Code (1 Komut)
+            {t(lang, "Claude Code (tek komut)", "Claude Code (one command)")}
           </button>
           <button
             onClick={() => setTab("cursor")}
@@ -98,7 +95,7 @@ export default function McpModal({ open, onClose, lang, notify }: Props) {
                 : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
             }`}
           >
-            Cursor / Windsurf / Antigravity (.mcp.json)
+            Cursor, Windsurf, Antigravity (.mcp.json)
           </button>
           <button
             onClick={() => setTab("uvx")}
@@ -108,18 +105,17 @@ export default function McpModal({ open, onClose, lang, notify }: Props) {
                 : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
             }`}
           >
-            uvx Zero-Clone
+            {t(lang, "uvx (kurulumsuz)", "uvx (no install)")}
           </button>
         </div>
 
         {/* Snippet Box */}
         <div className="relative bg-slate-950 border border-slate-800 rounded-xl p-4">
           <div className="flex items-center justify-between mb-2">
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 uppercase tracking-wider">
-              <Terminal className="w-3.5 h-3.5 text-sky-400" />
+            <span className="text-sm text-slate-400">
               {tab === "claude"
-                ? t(lang, "Terminal Komutu", "Terminal Command")
-                : t(lang, "MCP Konfigürasyon JSON", "MCP Configuration JSON")}
+                ? t(lang, "Terminal komutu", "Terminal command")
+                : t(lang, "MCP ayar dosyası (JSON)", "MCP config file (JSON)")}
             </span>
             <button
               disabled={loading || !currentText}
@@ -132,26 +128,24 @@ export default function McpModal({ open, onClose, lang, notify }: Props) {
                 </>
               ) : (
                 <>
-                  <Copy className="w-3.5 h-3.5" /> {t(lang, "Tek Tıkla Kopyala", "One-Click Copy")}
+                  <Copy className="w-3.5 h-3.5" /> {t(lang, "Kopyala", "Copy")}
                 </>
               )}
             </button>
           </div>
           <pre className="text-xs text-emerald-300 font-mono overflow-x-auto whitespace-pre-wrap break-all leading-relaxed">
-            {loading ? t(lang, "Hazırlanıyor...", "Loading...") : currentText}
+            {loading ? t(lang, "Hazırlanıyor", "Loading") : currentText}
           </pre>
         </div>
 
-        <div className="text-xs text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3 space-y-1">
+        <div className="text-sm text-slate-400 border-t border-slate-800 pt-3">
           <div className="font-medium text-slate-200">
-            {t(lang, "Bağlandıktan sonra ajana şunları söyleyebilirsiniz:", "After connecting, try asking your AI agent:")}
+            {t(lang, "Bağlandıktan sonra ajana şunları sorabilirsin:", "After connecting, you can ask your agent:")}
           </div>
-          <div className="text-slate-400">
-            • {t(lang, "\"@durov kanalının son 100 mesajını çek ve özetle\"", "\"Scrape the last 100 messages from @durov and summarize them\"")}
-          </div>
-          <div className="text-slate-400">
-            • {t(lang, "\"Benzer Telegram kanallarını keşfet ve ER% analizini çıkar\"", "\"Discover similar Telegram channels and show ER% metrics\"")}
-          </div>
+          <ul className="mt-1.5 space-y-1">
+            <li>{t(lang, "\"@durov kanalının son 100 mesajını arşivle ve özetle\"", "\"Archive the last 100 messages from @durov and summarise them\"")}</li>
+            <li>{t(lang, "\"Benzer Telegram kanallarını bul ve etkileşim oranlarını göster\"", "\"Find similar Telegram channels and show their engagement rates\"")}</li>
+          </ul>
         </div>
       </div>
     </div>

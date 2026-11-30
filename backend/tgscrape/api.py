@@ -20,6 +20,14 @@ from pydantic import BaseModel, Field
 from .accounts import AccountManager
 from .ai_engine import AIEngine
 from .config import SAFETY_PRESETS, Settings, settings as default_settings
+from .credentials import (
+    CredentialError,
+    CredentialUnreachable,
+    parse_gemini_key,
+    parse_telegram_app,
+    verify_gemini_key,
+    verify_telegram_app,
+)
 from .db import Database
 from .exporter import Exporter
 from .jobs import JobManager
@@ -56,13 +64,55 @@ class ConnectionHub:
     async def broadcast(self, payload: dict[str, Any]) -> None:
         dead: list[WebSocket] = []
         raw = json.dumps(payload, ensure_ascii=False, default=str)
-        for ws in list(self.clients):
+        clients = list(self.clients)
+
+        async def _send(ws: WebSocket) -> None:
             try:
-                await ws.send_text(raw)
+                # A stalled tab must not block job progress or the live feed.
+                await asyncio.wait_for(ws.send_text(raw), timeout=2.0)
             except Exception:
                 dead.append(ws)
+
+        if clients:
+            await asyncio.gather(*(_send(ws) for ws in clients))
+        for ws in dead:
+            # A cancelled send may leave a half-written frame: close so the browser reconnects.
+            try:
+                await asyncio.wait_for(ws.close(code=1011), timeout=1.0)
+            except Exception:
+                pass
         for ws in dead:
             self.clients.discard(ws)
+
+
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
+
+
+def _hostname_of(host_header: str | None) -> str:
+    """Return the lowercase hostname from a Host/Origin value (no scheme, port or brackets)."""
+    raw = (host_header or "").strip().lower()
+    if "://" in raw:
+        raw = raw.split("://", 1)[1]
+    raw = raw.split("/", 1)[0]
+    if raw.startswith("["):
+        return raw[1:].split("]", 1)[0]
+    return raw.rsplit(":", 1)[0] if raw.count(":") == 1 else raw
+
+
+def _allowed_hostnames(cfg: Settings) -> set[str]:
+    allowed = set(_LOOPBACK_HOSTS)
+    if cfg.host and cfg.host not in ("0.0.0.0", "::"):
+        allowed.add(cfg.host.lower())
+    for origin in cfg.parsed_cors_origins():
+        name = _hostname_of(origin)
+        if name:
+            allowed.add(name)
+    return allowed
+
+
+def _is_allowed_host(host_header: str | None, allowed: set[str]) -> bool:
+    name = _hostname_of(host_header)
+    return name in allowed or name.endswith(".localhost")
 
 
 def _extract_bearer_token(auth_header: str | None) -> str:
@@ -93,8 +143,9 @@ def _parse_bool_flag(val: Any) -> bool:
 # ----------------------------------------------------------------------
 class AccountCreateReq(BaseModel):
     name: str = Field(min_length=1, max_length=64)
-    api_id: int
-    api_hash: str = Field(min_length=8)
+    # Optional: falls back to the saved Telegram app (Settings / .env TG_API_ID, TG_API_HASH)
+    api_id: int | None = None
+    api_hash: str | None = None
     phone: str = ""
     proxy_url: str = ""
     is_default: bool = False
@@ -112,8 +163,8 @@ class ProxyTestReq(BaseModel):
 
 class ImportStringSessionReq(BaseModel):
     name: str = Field(min_length=1, max_length=64)
-    api_id: int
-    api_hash: str = Field(min_length=8)
+    api_id: int | None = None
+    api_hash: str | None = None
     session_string: str = Field(min_length=10)
     proxy_url: str = ""
     is_default: bool = False
@@ -334,6 +385,11 @@ class SettingsUpdateReq(BaseModel):
     updates: dict[str, Any]
 
 
+class PastedCredentialReq(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+    verify: bool = True
+
+
 # ----------------------------------------------------------------------
 # App Factory
 # ----------------------------------------------------------------------
@@ -383,11 +439,20 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
     app.state.settings = cfg
     app.state.connect_task = None
 
+    allowed_hostnames = _allowed_hostnames(cfg)
+
     @app.middleware("http")
     async def api_token_auth_middleware(request: Request, call_next):
         if request.method != "OPTIONS":
             path = request.url.path
             expected_token = (cfg.api_token or "").strip()
+            if not expected_token and not _is_allowed_host(request.headers.get("host"), allowed_hostnames):
+                # Without API_TOKEN the API is unauthenticated: only serve loopback/configured host
+                # names so a malicious site can't reach it via DNS rebinding.
+                return JSONResponse(
+                    status_code=421,
+                    content={"detail": "Host not allowed. Set API_TOKEN to serve non-local host names."},
+                )
             if expected_token and path.startswith("/api/") and path != "/api/health":
                 provided = _extract_bearer_token(request.headers.get("authorization")) or (
                     request.query_params.get("token") or ""
@@ -420,6 +485,85 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
             "auth_required": bool((cfg.api_token or "").strip()),
         }
 
+    async def _resolve_telegram_app(api_id: int | None, api_hash: str | None) -> tuple[int, str]:
+        """Use explicit values if given (and remember them as the default); else the saved pair."""
+        if api_id and (api_hash or "").strip():
+            if len(api_hash.strip()) < 8:
+                raise HTTPException(status_code=400, detail="api_hash looks too short. Copy it again from my.telegram.org/apps.")
+            if cfg.telegram_app() is None:
+                await db.set_settings({"tg_api_id": int(api_id), "tg_api_hash": api_hash.strip()})
+                cfg.tg_api_id, cfg.tg_api_hash = int(api_id), api_hash.strip()
+            return int(api_id), api_hash.strip()
+        saved = cfg.telegram_app()
+        if saved is None:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "telegram_app_missing",
+                    "message": "Add your Telegram app first: paste the api_id and api_hash from my.telegram.org/apps.",
+                },
+            )
+        return saved
+
+    @app.post("/api/setup/telegram-app")
+    async def setup_telegram_app(req: PastedCredentialReq):
+        """One paste box: extract api_id/api_hash, check them with Telegram, save as the default."""
+        try:
+            parsed = parse_telegram_app(req.text)
+        except CredentialError as exc:
+            raise HTTPException(status_code=400, detail={"code": exc.code, "message": str(exc)}) from exc
+        verified = False
+        warning = ""
+        if req.verify:
+            try:
+                await verify_telegram_app(parsed)
+                verified = True
+            except CredentialError as exc:
+                raise HTTPException(status_code=400, detail={"code": exc.code, "message": str(exc)}) from exc
+            except CredentialUnreachable as exc:
+                warning = str(exc)  # save anyway; login will surface a real problem
+        await db.set_settings({"tg_api_id": parsed.api_id, "tg_api_hash": parsed.api_hash})
+        cfg.tg_api_id, cfg.tg_api_hash = parsed.api_id, parsed.api_hash
+        return {
+            "ok": True,
+            "api_id": parsed.api_id,
+            "api_hash_masked": mask_secret(parsed.api_hash),
+            "verified": verified,
+            "warning": warning,
+        }
+
+    @app.delete("/api/setup/telegram-app")
+    async def clear_telegram_app():
+        await db.delete_setting("tg_api_id")
+        await db.delete_setting("tg_api_hash")
+        cfg.tg_api_id, cfg.tg_api_hash = default_settings.tg_api_id, default_settings.tg_api_hash
+        return {"ok": True, "configured": cfg.telegram_app() is not None}
+
+    @app.post("/api/setup/gemini-key")
+    async def setup_gemini_key(req: PastedCredentialReq):
+        """One paste box for the Gemini key: extract it, test it with one free call, save it."""
+        try:
+            key = parse_gemini_key(req.text)
+        except CredentialError as exc:
+            raise HTTPException(status_code=400, detail={"code": exc.code, "message": str(exc)}) from exc
+        verified = False
+        warning = ""
+        if req.verify:
+            try:
+                await verify_gemini_key(key)
+                verified = True
+            except CredentialError as exc:
+                raise HTTPException(status_code=400, detail={"code": exc.code, "message": str(exc)}) from exc
+            except CredentialUnreachable as exc:
+                warning = str(exc)
+        updates: dict[str, Any] = {"gemini_api_key": key}
+        rt = await db.get_all_settings()
+        if not (rt.get("openai_api_key") or cfg.openai_api_key):
+            updates["ai_provider"] = "gemini"
+        await db.set_settings(updates)
+        cfg.apply_runtime_settings(await db.get_all_settings())
+        return {"ok": True, "masked": mask_secret(key), "verified": verified, "warning": warning}
+
     @app.get("/api/setup/info")
     async def setup_info():
         project_root = str(Path(__file__).resolve().parents[2])
@@ -431,8 +575,15 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
             or rt.get("openai_api_key")
             or cfg.openai_api_key
         )
+        tg_app = cfg.telegram_app()
         return {
             "project_root": project_root,
+            "telegram_app": {
+                "configured": tg_app is not None,
+                "api_id": tg_app[0] if tg_app else None,
+                "source": ("saved" if rt.get("tg_api_id") else "env") if tg_app else None,
+            },
+            "gemini_key_set": bool(rt.get("gemini_api_key") or cfg.gemini_api_key),
             "checklist": {
                 "has_chats": int(stats.get("chats_count") or 0) > 0,
                 "has_messages": int(stats.get("messages_count") or 0) > 0,
@@ -480,6 +631,22 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):
         expected_token = (cfg.api_token or "").strip()
+        origin = ws.headers.get("origin")
+        # Browsers don't apply CORS to WebSockets: reject cross-site pages explicitly.
+        host_header = (ws.headers.get("host") or "").lower()
+        # Same-origin (dashboard served by this server, e.g. http://nas.lan:8765) is always fine.
+        same_origin = bool(origin) and origin.rstrip("/").split("://", 1)[-1].lower() == host_header
+        if (
+            origin
+            and not same_origin
+            and origin.rstrip("/") not in cfg.parsed_cors_origins()
+            and not _is_allowed_host(origin, _LOOPBACK_HOSTS)
+        ):
+            await ws.close(code=4403)
+            return
+        if not expected_token and not _is_allowed_host(ws.headers.get("host"), allowed_hostnames):
+            await ws.close(code=4403)
+            return
         if expected_token:
             provided = (ws.query_params.get("token") or "").strip() or _extract_bearer_token(
                 ws.headers.get("authorization")
@@ -515,11 +682,12 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
 
     @app.post("/api/accounts")
     async def create_account(req: AccountCreateReq):
+        api_id, api_hash = await _resolve_telegram_app(req.api_id, req.api_hash)
         try:
             acc = await accounts.create_account(
                 name=req.name,
-                api_id=req.api_id,
-                api_hash=req.api_hash,
+                api_id=api_id,
+                api_hash=api_hash,
                 phone=req.phone,
                 proxy_url=req.proxy_url,
                 is_default=req.is_default,
@@ -534,11 +702,12 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
 
     @app.post("/api/accounts/import-string")
     async def import_string_session(req: ImportStringSessionReq):
+        api_id, api_hash = await _resolve_telegram_app(req.api_id, req.api_hash)
         try:
             acc = await accounts.import_string_session(
                 name=req.name,
-                api_id=req.api_id,
-                api_hash=req.api_hash,
+                api_id=api_id,
+                api_hash=api_hash,
                 session_string=req.session_string,
                 proxy_url=req.proxy_url,
                 is_default=req.is_default,
@@ -691,7 +860,7 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
             and chat_media_dir != media_root
             and chat_media_dir.is_dir()
         ):
-            shutil.rmtree(chat_media_dir, ignore_errors=True)
+            await asyncio.to_thread(shutil.rmtree, chat_media_dir, ignore_errors=True)
         await jobs.reload_schedules()
         return {"ok": True}
 
@@ -1141,7 +1310,10 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
 
     @app.post("/api/jobs/{job_id}/pause")
     async def pause_job(job_id: int):
-        return await jobs.pause_job(job_id)
+        try:
+            return await jobs.pause_job(job_id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @app.post("/api/jobs/{job_id}/resume")
     async def resume_job(job_id: int):

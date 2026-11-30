@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Bot, Cpu, FileText, HelpCircle, Languages, Mic, ScanText, Sparkles, Tags } from "lucide-react";
+import { AlertTriangle, Bot, Languages, Mic, ScanText, Sparkles, Tags } from "lucide-react";
 import { AiReportItem, apiFetch, ChatItem, formatDate } from "../api";
 import { Lang, t } from "../i18n";
+import { GeminiKeySetup } from "../components/CredentialSetup";
 
 interface Props {
   notify: (msg: string, tone?: "ok" | "err") => void;
@@ -28,7 +29,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
       );
     } else if (token.startsWith("`") && token.endsWith("`")) {
       nodes.push(
-        <code key={`c-${key++}`} className="px-1.5 py-0.5 rounded bg-slate-950 text-sky-300 font-mono text-xs">
+        <code key={`c-${key++}`} className="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 font-mono text-xs">
           {token.slice(1, -1)}
         </code>
       );
@@ -68,7 +69,7 @@ function SafeMarkdownView({ content }: { content: string }) {
       blocks.push(
         <pre
           key={`code-${key++}`}
-          className="rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono text-sky-200 overflow-x-auto"
+          className="rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono text-slate-200 overflow-x-auto"
         >
           {codeLines.join("\n")}
         </pre>
@@ -90,19 +91,19 @@ function SafeMarkdownView({ content }: { content: string }) {
       const body = renderInlineMarkdown(headingMatch[2]);
       if (level === 1) {
         blocks.push(
-          <h2 key={`h-${key++}`} className="text-lg font-bold text-white pt-2">
+          <h2 key={`h-${key++}`} className="text-lg font-semibold text-white pt-2">
             {body}
           </h2>
         );
       } else if (level === 2) {
         blocks.push(
-          <h3 key={`h-${key++}`} className="text-base font-bold text-sky-300 pt-2">
+          <h3 key={`h-${key++}`} className="text-base font-semibold text-white pt-2">
             {body}
           </h3>
         );
       } else {
         blocks.push(
-          <h4 key={`h-${key++}`} className="text-sm font-semibold text-fuchsia-300 pt-1.5">
+          <h4 key={`h-${key++}`} className="text-sm font-semibold text-slate-300 pt-1.5">
             {body}
           </h4>
         );
@@ -166,7 +167,7 @@ function SafeMarkdownView({ content }: { content: string }) {
       i++;
     }
     blocks.push(
-      <p key={`p-${key++}`} className="text-sm text-slate-200 leading-relaxed">
+      <p key={`p-${key++}`} className="archive-text leading-relaxed">
         {renderInlineMarkdown(paraLines.join(" "))}
       </p>
     );
@@ -225,12 +226,12 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
       });
       const summary =
         kind === "ocr"
-          ? `OCR tamamlandı: ${res.extracted ?? 0} görsel metni çıkarıldı (işlenen: ${res.processed ?? 0}).`
+          ? t(lang, `Görsel okuma bitti: ${res.extracted ?? 0} görselden metin çıkarıldı (${res.processed ?? 0} görsel işlendi).`, `Image text extraction finished: text found in ${res.extracted ?? 0} images (${res.processed ?? 0} processed).`)
           : kind === "transcribe"
-          ? `Ses dökümü: ${res.transcribed ?? 0} kayıt yazıya çevrildi (işlenen: ${res.processed ?? 0}).`
+          ? t(lang, `Ses yazıya çevrildi: ${res.transcribed ?? 0} kayıt (${res.processed ?? 0} kayıt işlendi).`, `Voice transcription finished: ${res.transcribed ?? 0} recordings (${res.processed ?? 0} processed).`)
           : kind === "translate"
-          ? `Çeviri (${res.target_lang}): ${res.translated ?? 0} mesaj çevrildi.`
-          : `Vektör İndeks: ${res.indexed ?? 0} mesaj indekslendi (${res.dims ?? 768} boyut, ${res.model ?? "gemini-embedding-001"}).`;
+          ? t(lang, `Çeviri (${res.target_lang}): ${res.translated ?? 0} mesaj çevrildi.`, `Translation (${res.target_lang}): ${res.translated ?? 0} messages translated.`)
+          : t(lang, `Anlamsal indeks: ${res.indexed ?? 0} mesaj indekslendi (${res.dims ?? 768} boyut, ${res.model ?? "gemini-embedding-001"}).`, `Semantic index: ${res.indexed ?? 0} messages indexed (${res.dims ?? 768} dimensions, ${res.model ?? "gemini-embedding-001"}).`);
       setEnrichSummary(res.message || summary);
       notify(res.message || summary);
     } catch (e: any) {
@@ -276,7 +277,7 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
         }),
       });
       setSelectedReport(rep);
-      notify("AI özeti oluşturuldu!");
+      notify(t(lang, "Özet hazır.", "Digest ready."));
       load();
     } catch (e: any) {
       notify(e.message, "err");
@@ -299,7 +300,7 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
         }),
       });
       setClassifyResult(res);
-      notify(`${res.classified} mesaj AI ile etiketlendi!`);
+      notify(t(lang, `${res.classified} mesaj etiketlendi.`, `${res.classified} messages labelled.`));
     } catch (e: any) {
       notify(e.message, "err");
     } finally {
@@ -324,7 +325,7 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
       });
       setSelectedReport(rep);
       setQuestion("");
-      notify("Soru yanıtlandı!");
+      notify(t(lang, "Yanıt hazır.", "Answer ready."));
       load();
     } catch (err: any) {
       notify(err.message, "err");
@@ -333,51 +334,74 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
     }
   };
 
+  const field = "bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-sky-500";
+  const primaryBtn =
+    "inline-flex items-center gap-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-5 py-2 rounded-xl cursor-pointer disabled:opacity-50";
+  const enrichBtn =
+    "flex items-center justify-center gap-2 border border-slate-700 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium py-2.5 px-3 rounded-xl cursor-pointer disabled:opacity-50";
+
+  const modes = [
+    { id: "digest", label: t(lang, "Kanal özeti", "Channel digest") },
+    { id: "classify", label: t(lang, "Otomatik etiketleme", "Auto labelling") },
+    { id: "ask", label: t(lang, "Arşive soru sor", "Ask the archive") },
+  ];
+
   return (
-    <div className="space-y-6">
-      {missingKeyForProvider && (
-        <div className="rounded-2xl border border-amber-500/40 bg-amber-950/35 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5">
-          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+    <div className="space-y-10">
+      {missingKeyForProvider && effectiveProvider === "gemini" && (
+        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 max-w-3xl">
+          <h3 className="text-lg font-semibold text-white">{t(lang, "Gemini anahtarını ekle", "Add your Gemini key")}</h3>
+          <p className="mt-1 mb-4 text-sm text-slate-400">
+            {t(
+              lang,
+              "Özet, etiketleme, çeviri ve görsel/ses okuma için gerekir. Ücretsiz alınır, bir dakika sürer. Anahtar istemeyen yerel Ollama'yı da aşağıdan seçebilirsin.",
+              "Needed for digests, labelling, translation and reading images or audio. It's free and takes a minute. You can also pick local Ollama below, which needs no key."
+            )}
+          </p>
+          <GeminiKeySetup lang={lang} configured={false} onSaved={() => load().catch(() => {})} />
+        </section>
+      )}
+      {missingKeyForProvider && effectiveProvider === "openai" && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
-            Seçili yapay zekâ sağlayıcısı (<strong>{effectiveProvider}</strong>) için API anahtarı ayarlanmamış.{" "}
-            <strong>Ayarlar</strong> sekmesinden API anahtarını ekleyebilir veya ücretsiz/yerel kullanım için{" "}
-            <strong>Ollama</strong> sağlayıcısını seçebilirsin.
+            {t(
+              lang,
+              "OpenAI uyumlu servis için anahtar yok. Ayarlar sayfasından ekle ya da anahtarsız çalışan yerel Ollama'yı seç.",
+              "No key for the OpenAI-compatible service. Add one in Settings, or pick local Ollama, which needs no key."
+            )}
           </div>
         </div>
       )}
 
-      {/* Mode Switcher + Shared Scope */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex gap-2">
-            {[
-              { id: "digest", label: "Kanal Özeti (Digest)", icon: FileText },
-              { id: "classify", label: "Otomatik Etiketleme", icon: Tags },
-              { id: "ask", label: "Veriye Soru Sor (Q&A)", icon: HelpCircle },
-            ].map((t) => {
-              const Icon = t.icon;
-              return (
-                <button
-                  key={t.id}
-                  onClick={() => setMode(t.id as any)}
-                  className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer ${
-                    mode === t.id
-                      ? "bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/40"
-                      : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-white"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" /> {t.label}
-                </button>
-              );
-            })}
+      {/* Tool: mode + scope */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-slate-800">
+          <div className="flex flex-wrap gap-x-6" role="tablist">
+            {modes.map((m) => (
+              <button
+                key={m.id}
+                role="tab"
+                aria-selected={mode === m.id}
+                onClick={() => setMode(m.id as any)}
+                className={`pb-2.5 -mb-px text-[15px] font-medium border-b-2 cursor-pointer ${
+                  mode === m.id
+                    ? "border-sky-500 text-white"
+                    : "border-transparent text-slate-400 hover:text-white"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 pb-2">
             <select
               value={chatId}
               onChange={(e) => setChatId(e.target.value)}
-              className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+              aria-label={t(lang, "Kanal", "Channel")}
+              className={`${field} max-w-full`}
             >
-              <option value="">Tüm Kanallar</option>
+              <option value="">{t(lang, "Tüm kanallar", "All channels")}</option>
               {chats.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.title}
@@ -387,12 +411,15 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
             <select
               value={provider}
               onChange={(e) => setProvider(e.target.value)}
-              className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+              aria-label={t(lang, "Yapay zekâ sağlayıcısı", "AI provider")}
+              className={`${field} max-w-full`}
             >
-              <option value="">Varsayılan Sağlayıcı ({aiSettings?.ai_provider || "gemini"})</option>
-              <option value="gemini">Google Gemini (gemini-4-hydrogen)</option>
-              <option value="openai">OpenAI / Uyumlu API</option>
-              <option value="ollama">Yerel Ollama (Ücretsiz / Offline)</option>
+              <option value="">
+                {t(lang, "Varsayılan sağlayıcı", "Default provider")} ({aiSettings?.ai_provider || "gemini"})
+              </option>
+              <option value="gemini">Google Gemini</option>
+              <option value="openai">{t(lang, "OpenAI veya uyumlu API", "OpenAI or compatible API")}</option>
+              <option value="ollama">{t(lang, "Ollama (yerel, ücretsiz)", "Ollama (local, free)")}</option>
             </select>
           </div>
         </div>
@@ -402,22 +429,24 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
             <input
               value={focus}
               onChange={(e) => setFocus(e.target.value)}
-              placeholder="Özel odak (opsiyonel, ör. sadece fiyat hedefleri ve önemli duyurular)"
-              className="flex-1 min-w-64 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white"
+              placeholder={t(
+                lang,
+                "Neye odaklanılsın? (isteğe bağlı, ör. fiyat hedefleri ve duyurular)",
+                "What to focus on? (optional, e.g. price targets and announcements)"
+              )}
+              aria-label={t(lang, "Odak", "Focus")}
+              className={`flex-1 min-w-64 ${field}`}
             />
             <input
               type="number"
               value={limit}
               onChange={(e) => setLimit(Number(e.target.value))}
-              className="w-24 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
-              title="Analiz edilecek mesaj sayısı"
+              className={`w-24 ${field}`}
+              title={t(lang, "Analiz edilecek mesaj sayısı", "Number of messages to analyse")}
+              aria-label={t(lang, "Mesaj sayısı", "Message count")}
             />
-            <button
-              disabled={busy}
-              onClick={runDigest}
-              className="inline-flex items-center gap-2 bg-fuchsia-500 hover:bg-fuchsia-400 text-slate-950 font-semibold text-sm px-5 py-2 rounded-xl cursor-pointer disabled:opacity-50"
-            >
-              <Sparkles className="w-4 h-4" /> {busy ? "Analiz ediliyor..." : "Özet Üret"}
+            <button disabled={busy} onClick={runDigest} className={primaryBtn}>
+              <Sparkles className="w-4 h-4" /> {busy ? t(lang, "Özetleniyor", "Summarising") : t(lang, "Özet oluştur", "Create digest")}
             </button>
           </div>
         )}
@@ -428,28 +457,36 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
               <input
                 value={categories}
                 onChange={(e) => setCategories(e.target.value)}
-                placeholder="Kategoriler (virgülle)"
-                className="flex-1 min-w-64 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white"
+                placeholder={t(lang, "Kategoriler, virgülle ayır", "Categories, comma separated")}
+                aria-label={t(lang, "Kategoriler", "Categories")}
+                className={`flex-1 min-w-64 ${field}`}
               />
               <input
                 type="number"
                 value={limit}
                 onChange={(e) => setLimit(Number(e.target.value))}
-                className="w-24 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
+                className={`w-24 ${field}`}
+                title={t(lang, "Etiketlenecek mesaj sayısı", "Number of messages to label")}
+                aria-label={t(lang, "Mesaj sayısı", "Message count")}
               />
-              <button
-                disabled={busy}
-                onClick={runClassify}
-                className="inline-flex items-center gap-2 bg-fuchsia-500 hover:bg-fuchsia-400 text-slate-950 font-semibold text-sm px-5 py-2 rounded-xl cursor-pointer disabled:opacity-50"
-              >
-                <Tags className="w-4 h-4" /> {busy ? "Etiketleniyor..." : "Toplu Etiketle"}
+              <button disabled={busy} onClick={runClassify} className={primaryBtn}>
+                <Tags className="w-4 h-4" /> {busy ? t(lang, "Etiketleniyor", "Labelling") : t(lang, "Mesajları etiketle", "Label messages")}
               </button>
             </div>
             {classifyResult && (
-              <div className="text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 rounded-xl p-3">
-                Tamamlandı: <strong>{classifyResult.classified}</strong> mesaj sınıflandırıldı ({classifyResult.provider}/
-                {classifyResult.model}). Mesajlar sekmesinde AI etiketlerini görebilirsin.
-              </div>
+              <p className="text-sm text-emerald-400">
+                {lang === "en" ? (
+                  <>
+                    <strong className="">{classifyResult.classified}</strong> messages labelled ({classifyResult.provider}/
+                    {classifyResult.model}). You can see the labels on the Messages page.
+                  </>
+                ) : (
+                  <>
+                    <strong className="">{classifyResult.classified}</strong> mesaj etiketlendi ({classifyResult.provider}/
+                    {classifyResult.model}). Etiketleri Mesajlar sayfasında görebilirsin.
+                  </>
+                )}
+              </p>
             )}
           </div>
         )}
@@ -459,135 +496,127 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
             <input
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Kazınan mesajlara dair herhangi bir soru sor (ör. Bu hafta en çok konuşulan coinler ve gerekçeleri neler?)..."
-              className="flex-1 min-w-64 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white"
+              placeholder={t(
+                lang,
+                "Arşivdeki mesajlar hakkında bir soru sor (ör. Bu hafta en çok hangi konular konuşuldu?)",
+                "Ask about the archived messages (e.g. Which topics came up most this week?)"
+              )}
+              aria-label={t(lang, "Soru", "Question")}
+              className={`flex-1 min-w-64 ${field}`}
             />
-            <button
-              disabled={busy}
-              className="inline-flex items-center gap-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-5 py-2 rounded-xl cursor-pointer disabled:opacity-50"
-            >
-              <Bot className="w-4 h-4" /> {busy ? "Yanıtlanıyor..." : "Sor"}
+            <button disabled={busy} className={primaryBtn}>
+              <Bot className="w-4 h-4" /> {busy ? t(lang, "Yanıtlanıyor", "Answering") : t(lang, "Soruyu sor", "Ask")}
             </button>
           </form>
         )}
-      </div>
+      </section>
 
-      {/* Multimodal Enrichment & Vector Indexing */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-              <Cpu className="w-4 h-4 text-sky-400" />
-              {t(lang ?? "tr", "Multimodal Zenginleştirme (OCR · Ses · Çeviri · Vektör)", "Multimodal Enrichment (OCR · Voice · Translate · Embeddings)")}
+      {/* Enrichment and indexing */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+          <div className="max-w-xl">
+            <h3 className="text-lg font-semibold text-white">
+              {t(lang, "Görsel ve sesten metin çıkar", "Get text from images and audio")}
             </h3>
-            <p className="text-xs text-slate-400">
+            <p className="mt-1 text-sm text-slate-400">
               {t(
-                lang ?? "tr",
-                "Fotoğraflardaki yazıları (OCR) ve sesli mesajları yazıya çevirip tam metin (FTS5) aramaya ekler.",
-                "Extracts text from photos (OCR) and voice notes into FTS5 + semantic vector search."
+                lang,
+                "Fotoğraflardaki yazıyı ve sesli mesajları metne çevirir, böylece arşiv aramasında bulunurlar.",
+                "Turns text in photos and voice messages into searchable text so they show up in archive search."
               )}
             </p>
           </div>
           <select
             value={translateLang}
             onChange={(e) => setTranslateLang(e.target.value as "Turkish" | "English")}
-            className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white"
+            aria-label={t(lang, "Çeviri dili", "Translation language")}
+            className={field}
           >
-            <option value="Turkish">Çeviri Hedefi: Türkçe</option>
-            <option value="English">Translate Target: English</option>
+            <option value="Turkish">{t(lang, "Çeviri dili: Türkçe", "Translate to: Turkish")}</option>
+            <option value="English">{t(lang, "Çeviri dili: İngilizce", "Translate to: English")}</option>
           </select>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <button
-            disabled={enrichBusy !== null}
-            onClick={() => runEnrich("ocr")}
-            className="flex items-center justify-center gap-2 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-200 text-xs font-semibold py-2.5 px-3 rounded-xl cursor-pointer disabled:opacity-50"
-          >
-            <ScanText className="w-4 h-4 text-sky-400" />
-            {enrichBusy === "ocr" ? "OCR Çalışıyor..." : "Görsel OCR (Fotoğraf → Metin)"}
+          <button disabled={enrichBusy !== null} onClick={() => runEnrich("ocr")} className={enrichBtn}>
+            <ScanText className="w-4 h-4 text-slate-400" />
+            {enrichBusy === "ocr" ? t(lang, "Okunuyor", "Reading") : t(lang, "Görsellerdeki yazıyı oku", "Read text in images")}
           </button>
-          <button
-            disabled={enrichBusy !== null}
-            onClick={() => runEnrich("transcribe")}
-            className="flex items-center justify-center gap-2 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 text-violet-200 text-xs font-semibold py-2.5 px-3 rounded-xl cursor-pointer disabled:opacity-50"
-          >
-            <Mic className="w-4 h-4 text-violet-400" />
-            {enrichBusy === "transcribe" ? "Dinleniyor..." : "Sesli Mesaj → Yazı"}
+          <button disabled={enrichBusy !== null} onClick={() => runEnrich("transcribe")} className={enrichBtn}>
+            <Mic className="w-4 h-4 text-slate-400" />
+            {enrichBusy === "transcribe" ? t(lang, "Yazıya çevriliyor", "Transcribing") : t(lang, "Sesli mesajları yazıya çevir", "Transcribe voice messages")}
           </button>
-          <button
-            disabled={enrichBusy !== null}
-            onClick={() => runEnrich("translate")}
-            className="flex items-center justify-center gap-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-200 text-xs font-semibold py-2.5 px-3 rounded-xl cursor-pointer disabled:opacity-50"
-          >
-            <Languages className="w-4 h-4 text-emerald-400" />
-            {enrichBusy === "translate" ? "Çevriliyor..." : `Otomatik Çevir (${translateLang === "Turkish" ? "TR" : "EN"})`}
+          <button disabled={enrichBusy !== null} onClick={() => runEnrich("translate")} className={enrichBtn}>
+            <Languages className="w-4 h-4 text-slate-400" />
+            {enrichBusy === "translate"
+              ? t(lang, "Çevriliyor", "Translating")
+              : t(lang, `Mesajları çevir (${translateLang === "Turkish" ? "TR" : "EN"})`, `Translate messages (${translateLang === "Turkish" ? "TR" : "EN"})`)}
           </button>
-          <button
-            disabled={enrichBusy !== null}
-            onClick={() => runEnrich("embed")}
-            className="flex items-center justify-center gap-2 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-500/30 text-fuchsia-200 text-xs font-semibold py-2.5 px-3 rounded-xl cursor-pointer disabled:opacity-50"
-          >
-            <Sparkles className="w-4 h-4 text-fuchsia-400" />
-            {enrichBusy === "embed" ? "İndeksleniyor..." : "Anlamsal İndeks (Embeddings)"}
+          <button disabled={enrichBusy !== null} onClick={() => runEnrich("embed")} className={enrichBtn}>
+            <Sparkles className="w-4 h-4 text-slate-400" />
+            {enrichBusy === "embed" ? t(lang, "İndeksleniyor", "Indexing") : t(lang, "Anlamsal indeks oluştur", "Build semantic index")}
           </button>
         </div>
 
-        {enrichSummary && (
-          <div className="text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 rounded-xl px-3.5 py-2.5">
-            {enrichSummary}
-          </div>
-        )}
-      </div>
+        {enrichSummary && <p className="text-sm text-emerald-400">{enrichSummary}</p>}
+      </section>
 
-      {/* Reports Split View */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2 max-h-[560px] overflow-y-auto">
-          <h3 className="text-sm font-semibold text-white px-1 mb-2">Geçmiş AI Raporları ({reports.length})</h3>
+      {/* Reports */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-x-10 gap-y-8 pb-6">
+        <section>
+          <h3 className="text-lg font-semibold text-white mb-3">
+            {t(lang, "Geçmiş raporlar", "Past reports")}{" "}
+            <span className="text-sm font-normal text-slate-500">{reports.length}</span>
+          </h3>
           {reports.length === 0 ? (
-            <p className="text-xs text-slate-500 px-1">
-              Henüz rapor üretilmedi. Ayarlar'dan API anahtarını (veya Ollama'yı) yapılandırıp başlat.
+            <p className="text-sm text-slate-500">
+              {t(
+                lang,
+                "Henüz rapor yok. Ayarlar sayfasında bir API anahtarı ekle (ya da Ollama seç), sonra yukarıdan bir özet oluştur.",
+                "No reports yet. Add an API key in Settings (or pick Ollama), then create a digest above."
+              )}
             </p>
           ) : (
-            reports.map((r) => (
-              <button
-                key={r.id}
-                onClick={() => setSelectedReport(r)}
-                className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
-                  selectedReport?.id === r.id
-                    ? "bg-fuchsia-500/15 border-fuchsia-500/40"
-                    : "bg-slate-950/60 border-slate-800 hover:border-slate-700"
-                }`}
-              >
-                <div className="text-xs font-semibold text-white line-clamp-1">{r.title}</div>
-                <div className="text-[11px] text-slate-400 mt-1 flex justify-between">
-                  <span>
-                    {r.provider}/{r.model}
-                  </span>
-                  <span>{formatDate(r.created_at)}</span>
-                </div>
-              </button>
-            ))
+            <ul className="divide-y divide-slate-800 border-t border-slate-800 max-h-[560px] overflow-y-auto">
+              {reports.map((r) => (
+                <li key={r.id}>
+                  <button
+                    onClick={() => setSelectedReport(r)}
+                    className={`w-full text-left py-3 pl-3 border-l-2 cursor-pointer ${
+                      selectedReport?.id === r.id ? "border-sky-500 bg-slate-900" : "border-transparent hover:bg-slate-900"
+                    }`}
+                  >
+                    <div className="text-sm font-medium text-white line-clamp-1">{r.title}</div>
+                    <div className="text-xs text-slate-500 mt-1 flex justify-between gap-3">
+                      <span className="truncate">
+                        {r.provider}/{r.model}
+                      </span>
+                      <span className="shrink-0">{formatDate(r.created_at)}</span>
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
+        </section>
 
-        <div className="lg:col-span-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 min-h-[420px]">
+        <section className="lg:col-span-2 min-h-[320px]">
           {selectedReport ? (
             <div className="space-y-4">
               <div className="border-b border-slate-800 pb-3">
-                <h3 className="text-lg font-bold text-white">{selectedReport.title}</h3>
-                <div className="text-xs text-slate-400 mt-1">
+                <h3 className="text-xl font-semibold text-white">{selectedReport.title}</h3>
+                <div className="text-xs text-slate-500 mt-1">
                   {selectedReport.provider} / {selectedReport.model} · {formatDate(selectedReport.created_at)}
                 </div>
               </div>
               <SafeMarkdownView content={selectedReport.content} />
             </div>
           ) : (
-            <div className="h-full flex items-center justify-center text-sm text-slate-500">
-              Görüntülemek için soldan bir rapor seç veya yeni analiz başlat.
+            <div className="h-full min-h-[320px] flex items-center justify-center text-center text-sm text-slate-500 border border-dashed border-slate-700 rounded-2xl p-6">
+              {t(lang, "Soldan bir rapor seç ya da yukarıdan yeni bir özet oluştur.", "Pick a report on the left or create a new digest above.")}
             </div>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

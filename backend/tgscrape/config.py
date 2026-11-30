@@ -111,6 +111,13 @@ class Settings(BaseSettings):
                 except (ValueError, TypeError):
                     pass
 
+        # Telegram app credentials saved from the UI (one pair is reused for every account)
+        raw_id = str(rt.get("tg_api_id") or "").strip()
+        raw_hash = str(rt.get("tg_api_hash") or "").strip()
+        if raw_id.isdigit() and raw_hash:
+            self.tg_api_id = int(raw_id)
+            self.tg_api_hash = raw_hash
+
         if "allow_private_webhooks" in rt and str(rt["allow_private_webhooks"]).strip() != "":
             self.allow_private_webhooks = _parse_bool(rt["allow_private_webhooks"])
 
@@ -131,6 +138,12 @@ class Settings(BaseSettings):
             raw = rt.get(key)
             if raw is not None and str(raw).strip() != "":
                 setattr(self, key, str(raw).strip())
+
+    def telegram_app(self) -> tuple[int, str] | None:
+        """The default api_id/api_hash pair (from .env or saved in the UI), if configured."""
+        if self.tg_api_id and (self.tg_api_hash or "").strip():
+            return int(self.tg_api_id), self.tg_api_hash.strip()
+        return None
 
     def resolved_data_dir(self) -> Path:
         p = self.data_dir.expanduser().resolve()

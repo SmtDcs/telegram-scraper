@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Activity, BarChart3, ExternalLink, Flame, Heart, Share2, TrendingUp } from "lucide-react";
+import { Activity, ExternalLink } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { apiFetch, BiMetricItem, BroadcastStatsResult, ChatItem } from "../api";
 import { Lang, t } from "../i18n";
@@ -50,14 +50,15 @@ export default function AnalyticsPage({ notify, onNavigate, lang = "tr" }: Props
   const maxReactionCount = topReactions.length > 0 ? Math.max(...topReactions.map((r) => r.count), 1) : 1;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-10">
       <div className="flex flex-wrap items-center gap-3">
         <select
           value={chatId}
           onChange={(e) => setChatId(e.target.value)}
+          aria-label={t(lang, "Kanal veya grup", "Channel or group")}
           className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
         >
-          <option value="">Tüm Kanallar / Gruplar</option>
+          <option value="">{t(lang, "Tüm kanallar ve gruplar", "All channels and groups")}</option>
           {chats.map((c) => (
             <option key={c.id} value={c.id}>
               {c.title}
@@ -67,130 +68,133 @@ export default function AnalyticsPage({ notify, onNavigate, lang = "tr" }: Props
         <select
           value={days}
           onChange={(e) => setDays(Number(e.target.value))}
+          aria-label={t(lang, "Zaman aralığı", "Time range")}
           className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
         >
-          <option value={7}>Son 7 Gün</option>
-          <option value={30}>Son 30 Gün</option>
-          <option value={90}>Son 90 Gün</option>
-          <option value={365}>Son 1 Yıl</option>
+          <option value={7}>{t(lang, "Son 7 gün", "Last 7 days")}</option>
+          <option value={30}>{t(lang, "Son 30 gün", "Last 30 days")}</option>
+          <option value={90}>{t(lang, "Son 90 gün", "Last 90 days")}</option>
+          <option value={365}>{t(lang, "Son 1 yıl", "Last year")}</option>
         </select>
       </div>
 
       {/* Charts */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-          <h3 className="font-semibold text-white mb-4 flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-sky-400" /> Günlük Mesaj Dağılımı
-          </h3>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-10 gap-y-10">
+        <section>
+          <h3 className="text-lg font-semibold text-white mb-4">{t(lang, "Günlük mesaj sayısı", "Messages per day")}</h3>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data?.volume_by_day || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="day" stroke="#64748b" fontSize={11} />
-                <YAxis stroke="#64748b" fontSize={11} />
-                <Tooltip contentStyle={{ background: "#0f172a", border: "1px solid #334155", borderRadius: 10 }} />
-                <Bar dataKey="count" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+                <CartesianGrid vertical={false} stroke="#d9e0da" />
+                <XAxis dataKey="day" stroke="#8a948c" fontSize={11} tickLine={false} />
+                <YAxis stroke="#8a948c" fontSize={11} tickLine={false} />
+                <Tooltip cursor={{ fill: "#d9e0da", opacity: 0.5 }} contentStyle={{ background: "#f6f8f5", border: "1px solid #c3ccc4", borderRadius: 7, fontSize: 12 }} />
+                <Bar dataKey="count" fill="#0e5e52" radius={[2, 2, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </div>
+        </section>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-          <h3 className="font-semibold text-white mb-4">Saatlik Aktivite (UTC 00-23)</h3>
+        <section>
+          <h3 className="text-lg font-semibold text-white mb-4">{t(lang, "Saate göre mesaj sayısı (UTC)", "Messages by hour (UTC)")}</h3>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data?.volume_by_hour || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="hour" stroke="#64748b" fontSize={11} />
-                <YAxis stroke="#64748b" fontSize={11} />
-                <Tooltip contentStyle={{ background: "#0f172a", border: "1px solid #334155", borderRadius: 10 }} />
-                <Bar dataKey="count" fill="#a78bfa" radius={[4, 4, 0, 0]} />
+                <CartesianGrid vertical={false} stroke="#d9e0da" />
+                <XAxis dataKey="hour" stroke="#8a948c" fontSize={11} tickLine={false} />
+                <YAxis stroke="#8a948c" fontSize={11} tickLine={false} />
+                <Tooltip cursor={{ fill: "#d9e0da", opacity: 0.5 }} contentStyle={{ background: "#f6f8f5", border: "1px solid #c3ccc4", borderRadius: 7, fontSize: 12 }} />
+                <Bar dataKey="count" fill="#6fa99d" radius={[2, 2, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </div>
+        </section>
       </div>
 
-      {/* Entities Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+      {/* Entities */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-x-10 gap-y-8">
         {[
-          { title: "En Çok Kullanılan #Hashtag", rows: data?.top_hashtags || [], color: "text-sky-300" },
-          { title: "En Çok Geçen $Cashtag", rows: data?.top_cashtags || [], color: "text-emerald-300" },
-          { title: "En Çok Paylaşılan Domain", rows: data?.top_domains || [], color: "text-amber-300" },
-          { title: "En Çok Bahsedilen @Mention", rows: data?.top_mentions || [], color: "text-fuchsia-300" },
+          { title: t(lang, "Sık geçen #etiketler", "Frequent #hashtags"), rows: data?.top_hashtags || [], color: "text-sky-400" },
+          { title: t(lang, "Sık geçen $kodlar", "Frequent $cashtags"), rows: data?.top_cashtags || [], color: "text-emerald-400" },
+          { title: t(lang, "Çok paylaşılan alan adları", "Most shared domains"), rows: data?.top_domains || [], color: "text-amber-400" },
+          { title: t(lang, "Çok anılan @hesaplar", "Most mentioned @accounts"), rows: data?.top_mentions || [], color: "text-fuchsia-400" },
         ].map((box) => (
-          <div key={box.title} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">{box.title}</h4>
+          <section key={box.title}>
+            <h4 className="text-lg font-semibold text-white mb-3">{box.title}</h4>
             {box.rows.length === 0 ? (
-              <p className="text-xs text-slate-600">Veri yok</p>
+              <p className="text-sm text-slate-500">{t(lang, "Bu aralıkta veri yok.", "No data in this range.")}</p>
             ) : (
-              box.rows.slice(0, 10).map((r: any) => (
-                <button
-                  key={r.value}
-                  onClick={() => onNavigate("messages", { entity: r.value })}
-                  className="w-full flex items-center justify-between text-xs hover:bg-slate-800/60 px-2 py-1 rounded-lg cursor-pointer"
-                >
-                  <span className={`${box.color} truncate`}>{r.value}</span>
-                  <span className="text-slate-500">{r.count}</span>
-                </button>
-              ))
+              <ul className="divide-y divide-slate-800 border-t border-slate-800">
+                {box.rows.slice(0, 10).map((r: any) => (
+                  <li key={r.value}>
+                    <button
+                      onClick={() => onNavigate("messages", { entity: r.value })}
+                      className="w-full flex items-baseline justify-between gap-3 text-sm py-2 hover:underline underline-offset-4 cursor-pointer"
+                    >
+                      <span className={`${box.color} truncate`}>{r.value}</span>
+                      <span className="text-slate-500 shrink-0">{r.count}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
-          </div>
+          </section>
         ))}
       </div>
 
-      {/* Viral Posts + Forward Network + Top Reactions + Top Senders */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <div className="xl:col-span-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
-          <h3 className="font-semibold text-white flex items-center gap-2">
-            <Flame className="w-4 h-4 text-amber-400" /> En Viral / En Çok İletilen Gönderiler
-          </h3>
-          <div className="space-y-2">
-            {(data?.viral_posts || []).length === 0 ? (
-              <p className="text-xs text-slate-500">Veri yok.</p>
-            ) : (
-              data.viral_posts.map((p: any) => (
-                <div key={`${p.chat_id}-${p.msg_id}`} className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 text-xs space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-sky-400">
+      {/* Popular posts, reactions, forwards, senders */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-x-10 gap-y-10">
+        <section className="xl:col-span-2">
+          <h3 className="text-lg font-semibold text-white mb-3">{t(lang, "En çok izlenen ve iletilen gönderiler", "Most viewed and forwarded posts")}</h3>
+          {(data?.viral_posts || []).length === 0 ? (
+            <p className="text-sm text-slate-500">{t(lang, "Bu aralıkta veri yok.", "No data in this range.")}</p>
+          ) : (
+            <ul className="divide-y divide-slate-800 border-t border-slate-800">
+              {data.viral_posts.map((p: any) => (
+                <li key={`${p.chat_id}-${p.msg_id}`} className="py-3 space-y-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
+                    <span className="font-medium text-sky-400">
                       {p.chat_title || p.chat_id} #{p.msg_id}
                     </span>
-                    <div className="flex items-center gap-3 text-slate-400">
-                      <span>👁 {p.views.toLocaleString("tr-TR")}</span>
-                      <span>↗ {p.forwards.toLocaleString("tr-TR")}</span>
+                    <div className="flex items-center gap-4 text-slate-500">
+                      <span>{p.views.toLocaleString("tr-TR")} {t(lang, "görüntülenme", "views")}</span>
+                      <span>{p.forwards.toLocaleString("tr-TR")} {t(lang, "iletim", "forwards")}</span>
                       {p.permalink && (
-                        <a href={p.permalink} target="_blank" rel="noreferrer" className="text-sky-400">
+                        <a
+                          href={p.permalink}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={t(lang, "Telegram'da aç", "Open in Telegram")}
+                          className="text-sky-400"
+                        >
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                       )}
                     </div>
                   </div>
-                  <p className="text-slate-300 line-clamp-2">{p.excerpt || "(metinsiz)"}</p>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+                  <p className="archive-text !text-[14px] line-clamp-2">{p.excerpt || t(lang, "(metin yok)", "(no text)")}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
-        <div className="space-y-6">
-          {/* Top Reactions Card */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
-            <h3 className="font-semibold text-white flex items-center gap-2">
-              <Heart className="w-4 h-4 text-rose-400" /> En Çok Alınan Tepkiler (Reactions)
-            </h3>
+        <div className="space-y-10">
+          <section>
+            <h3 className="text-lg font-semibold text-white mb-3">{t(lang, "En çok alınan tepkiler", "Most received reactions")}</h3>
             {topReactions.length === 0 ? (
-              <p className="text-xs text-slate-500">Tepki verisi yok.</p>
+              <p className="text-sm text-slate-500">{t(lang, "Tepki verisi yok.", "No reaction data.")}</p>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {topReactions.slice(0, 10).map((r, idx) => {
                   const pct = Math.max(4, Math.round((r.count / maxReactionCount) * 100));
                   return (
-                    <div key={`${r.emoji}-${idx}`} className="text-xs space-y-1">
-                      <div className="flex items-center justify-between">
+                    <div key={`${r.emoji}-${idx}`} className="space-y-1">
+                      <div className="flex items-baseline justify-between">
                         <span className="text-sm">{r.emoji}</span>
-                        <span className="text-rose-300 font-semibold">{r.count.toLocaleString("tr-TR")}</span>
+                        <span className="text-sm text-slate-400">{r.count.toLocaleString("tr-TR")}</span>
                       </div>
-                      <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div className="h-1 bg-slate-800 rounded-full overflow-hidden">
                         <div className="h-full bg-rose-400/80 rounded-full" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
@@ -198,98 +202,99 @@ export default function AnalyticsPage({ notify, onNavigate, lang = "tr" }: Props
                 })}
               </div>
             )}
-          </div>
+          </section>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-2.5">
-            <h3 className="font-semibold text-white flex items-center gap-2">
-              <Share2 className="w-4 h-4 text-emerald-400" /> İletim Kaynak Ağı (Forwards)
-            </h3>
+          <section>
+            <h3 className="text-lg font-semibold text-white mb-3">{t(lang, "İletilen mesajların kaynağı", "Where forwards come from")}</h3>
             {(data?.forward_sources || []).length === 0 ? (
-              <p className="text-xs text-slate-500">İletilmiş gönderi kaydı yok.</p>
+              <p className="text-sm text-slate-500">{t(lang, "İletilmiş mesaj kaydı yok.", "No forwarded messages on record.")}</p>
             ) : (
-              data.forward_sources.map((f: any, idx: number) => (
-                <div key={idx} className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300 truncate">{f.source_name}</span>
-                  <span className="text-emerald-400 font-semibold">{f.count}</span>
-                </div>
-              ))
+              <ul className="divide-y divide-slate-800 border-t border-slate-800">
+                {data.forward_sources.map((f: any, idx: number) => (
+                  <li key={idx} className="flex items-baseline justify-between gap-3 text-sm py-2">
+                    <span className="text-slate-300 truncate">{f.source_name}</span>
+                    <span className="text-slate-500 shrink-0">{f.count}</span>
+                  </li>
+                ))}
+              </ul>
             )}
-          </div>
+          </section>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-2.5">
-            <h3 className="font-semibold text-white">En Aktif Gönderenler</h3>
-            {(data?.top_senders || []).slice(0, 10).map((s: any, idx: number) => (
-              <div key={idx} className="flex items-center justify-between text-xs">
-                <span className="text-slate-300 truncate">{s.name}</span>
-                <span className="text-sky-400 font-semibold">{s.count}</span>
-              </div>
-            ))}
-          </div>
+          <section>
+            <h3 className="text-lg font-semibold text-white mb-3">{t(lang, "En çok yazanlar", "Most active senders")}</h3>
+            {(data?.top_senders || []).length === 0 ? (
+              <p className="text-sm text-slate-500">{t(lang, "Bu aralıkta veri yok.", "No data in this range.")}</p>
+            ) : (
+              <ul className="divide-y divide-slate-800 border-t border-slate-800">
+                {(data?.top_senders || []).slice(0, 10).map((s: any, idx: number) => (
+                  <li key={idx} className="flex items-baseline justify-between gap-3 text-sm py-2">
+                    <span className="text-slate-300 truncate">{s.name}</span>
+                    <span className="text-slate-500 shrink-0">{s.count}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
       </div>
 
-      {/* Channel BI Performance Table */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="font-semibold text-white flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-emerald-400" />
-              {t(lang, "Kanal BI Performans Metrikleri (ER% / ERR%)", "Channel BI Performance Metrics (ER% / ERR%)")}
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              {t(
-                lang,
-                "ER%: Gönderi başına etkileşim / abone · ERR%: Görüntülenme başına etkileşim · Resmi Telegram istatistikleri desteklenir.",
-                "ER%: Engagement per post / subscribers · ERR%: Engagement per views · Supports native BroadcastStats."
-              )}
-            </p>
-          </div>
-        </div>
+      {/* Channel engagement table */}
+      <section className="pb-6">
+        <h3 className="text-lg font-semibold text-white">
+          {t(lang, "Kanal etkileşimi", "Channel engagement")}
+        </h3>
+        <p className="text-sm text-slate-400 mt-1 mb-4 max-w-3xl">
+          {t(
+            lang,
+            "ER %: gönderi başına etkileşimin abone sayısına oranı. ERR %: etkileşimin görüntülenmeye oranı. \"Telegram istatistiği\" yönetici yetkisi ve en az 500 abone gerektirir.",
+            "ER %: engagement per post relative to subscribers. ERR %: engagement relative to views. \"Telegram stats\" needs admin rights and at least 500 subscribers."
+          )}
+        </p>
 
         {biItems.length === 0 ? (
-          <p className="text-xs text-slate-500">
-            {t(lang, "Seçili aralıkta BI metriği hesaplanacak veri bulunamadı.", "No BI data in selected range.")}
+          <p className="text-sm text-slate-500">
+            {t(lang, "Seçili aralıkta hesaplanacak veri yok. Daha uzun bir aralık seç.", "No data to calculate in this range. Pick a longer range.")}
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
+          <div className="overflow-x-auto border-t border-slate-800">
+            <table className="w-full min-w-[720px] text-sm text-left">
               <thead className="text-slate-400 border-b border-slate-800">
                 <tr>
-                  <th className="py-2 pr-3">{t(lang, "Kanal / Grup", "Channel")}</th>
-                  <th className="py-2 pr-3">{t(lang, "Gönderi", "Posts")}</th>
-                  <th className="py-2 pr-3">{t(lang, "Günlük Ort.", "Posts/Day")}</th>
-                  <th className="py-2 pr-3">{t(lang, "Ort. Gör.", "Avg Views")}</th>
-                  <th className="py-2 pr-3">{t(lang, "Ort. Tepki", "Avg React")}</th>
-                  <th className="py-2 pr-3">ER %</th>
-                  <th className="py-2 pr-3">ERR %</th>
-                  <th className="py-2 text-right">{t(lang, "Resmi İstatistik", "Native Stats")}</th>
+                  <th className="py-2 pr-3 font-medium">{t(lang, "Kanal veya grup", "Channel or group")}</th>
+                  <th className="py-2 pr-3 font-medium text-right">{t(lang, "Gönderi", "Posts")}</th>
+                  <th className="py-2 pr-3 font-medium text-right">{t(lang, "Günlük gönderi", "Posts per day")}</th>
+                  <th className="py-2 pr-3 font-medium text-right">{t(lang, "Ort. görüntülenme", "Avg views")}</th>
+                  <th className="py-2 pr-3 font-medium text-right">{t(lang, "Ort. tepki", "Avg reactions")}</th>
+                  <th className="py-2 pr-3 font-medium text-right">ER %</th>
+                  <th className="py-2 pr-3 font-medium text-right">ERR %</th>
+                  <th className="py-2 font-medium text-right">{t(lang, "Telegram istatistiği", "Telegram stats")}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-slate-800">
                 {biItems.map((row) => (
-                  <tr key={row.chat_id} className="hover:bg-slate-950/50">
+                  <tr key={row.chat_id} className="hover:bg-slate-900">
                     <td className="py-2.5 pr-3 font-medium text-white">
                       {row.title}{" "}
                       {row.username && <span className="text-slate-500 font-normal">@{row.username}</span>}
                     </td>
-                    <td className="py-2.5 pr-3 text-slate-300">{row.total_posts}</td>
-                    <td className="py-2.5 pr-3 text-slate-300">{row.posts_per_day.toFixed(1)}</td>
-                    <td className="py-2.5 pr-3 text-sky-300">{Math.round(row.avg_views).toLocaleString("tr-TR")}</td>
-                    <td className="py-2.5 pr-3 text-rose-300">{row.avg_reactions.toFixed(1)}</td>
-                    <td className="py-2.5 pr-3 font-semibold text-emerald-400">
+                    <td className="py-2.5 pr-3 text-slate-300 text-right">{row.total_posts}</td>
+                    <td className="py-2.5 pr-3 text-slate-300 text-right">{row.posts_per_day.toFixed(1)}</td>
+                    <td className="py-2.5 pr-3 text-slate-300 text-right">{Math.round(row.avg_views).toLocaleString("tr-TR")}</td>
+                    <td className="py-2.5 pr-3 text-slate-300 text-right">{row.avg_reactions.toFixed(1)}</td>
+                    <td className="py-2.5 pr-3 font-semibold text-emerald-400 text-right">
                       {row.er_percent != null ? `${row.er_percent.toFixed(2)}%` : "—"}
                     </td>
-                    <td className="py-2.5 pr-3 font-semibold text-amber-300">
+                    <td className="py-2.5 pr-3 font-semibold text-amber-400 text-right">
                       {row.err_percent != null ? `${row.err_percent.toFixed(2)}%` : "—"}
                     </td>
                     <td className="py-2.5 text-right">
                       <button
                         disabled={nativeBusyId === row.chat_id}
                         onClick={() => inspectNativeStats(row.chat_id)}
-                        className="inline-flex items-center gap-1 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-sky-300 px-2.5 py-1 rounded-lg cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1 text-sky-400 hover:underline underline-offset-4 cursor-pointer disabled:opacity-50"
                       >
                         <Activity className="w-3 h-3" />
-                        {nativeBusyId === row.chat_id ? "..." : t(lang, "Resmi Çek", "Inspect")}
+                        {nativeBusyId === row.chat_id ? t(lang, "Alınıyor", "Loading") : t(lang, "Göster", "Show")}
                       </button>
                     </td>
                   </tr>
@@ -300,13 +305,16 @@ export default function AnalyticsPage({ notify, onNavigate, lang = "tr" }: Props
         )}
 
         {nativeStats && (
-          <div className="rounded-xl bg-slate-950/80 border border-sky-500/30 p-4 text-xs space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-sky-300">
-                {t(lang, `Kanal #${nativeStats.chat_id} Resmi İstatistik Raporu`, `Native Stats for #${nativeStats.chat_id}`)}
+          <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-5 text-sm space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-semibold text-white">
+                {t(lang, `Kanal #${nativeStats.chat_id} Telegram istatistiği`, `Telegram stats for #${nativeStats.chat_id}`)}
               </span>
-              <button onClick={() => setNativeStats(null)} className="text-slate-400 hover:text-white cursor-pointer">
-                ✕
+              <button
+                onClick={() => setNativeStats(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                {t(lang, "Kapat", "Close")}
               </button>
             </div>
             {nativeStats.native_stats_available ? (
@@ -316,26 +324,26 @@ export default function AnalyticsPage({ notify, onNavigate, lang = "tr" }: Props
                   <strong className="text-white">{nativeStats.followers?.current ?? "—"}</strong>
                 </div>
                 <div>
-                  <span className="text-slate-400">{t(lang, "Görüntüleme/Gönderi", "Views/Post")}:</span>{" "}
+                  <span className="text-slate-400">{t(lang, "Görüntülenme/gönderi", "Views/post")}:</span>{" "}
                   <strong className="text-white">{nativeStats.views_per_post?.current ?? "—"}</strong>
                 </div>
                 <div>
-                  <span className="text-slate-400">{t(lang, "Paylaşım/Gönderi", "Shares/Post")}:</span>{" "}
+                  <span className="text-slate-400">{t(lang, "Paylaşım/gönderi", "Shares/post")}:</span>{" "}
                   <strong className="text-white">{nativeStats.shares_per_post?.current ?? "—"}</strong>
                 </div>
                 <div>
-                  <span className="text-slate-400">{t(lang, "Tepki/Gönderi", "Reactions/Post")}:</span>{" "}
+                  <span className="text-slate-400">{t(lang, "Tepki/gönderi", "Reactions/post")}:</span>{" "}
                   <strong className="text-white">{nativeStats.reactions_per_post?.current ?? "—"}</strong>
                 </div>
               </div>
             ) : (
-              <p className="text-amber-300">
-                {nativeStats.reason || t(lang, "Telegram resmi stats için yönetici yetkisi veya +500 abone gerekir; yerel BI metrikleri hesaplandı.", "Native stats unavailable; local BI metrics shown above.")}
+              <p className="text-amber-400">
+                {nativeStats.reason || t(lang, "Telegram istatistiği için yönetici yetkisi ve en az 500 abone gerekir. Yukarıdaki değerler arşivden hesaplandı.", "Telegram stats need admin rights and at least 500 subscribers. The values above are calculated from your archive.")}
               </p>
             )}
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }

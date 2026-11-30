@@ -8,8 +8,10 @@ threads, run analytics, and export datasets directly as structured JSON.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import json
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from mcp.server.mcpserver import MCPServer
 
@@ -43,6 +45,20 @@ async def _open_services():
     public = PublicChannelScraper(db, settings)
     exporter = Exporter(db, settings)
     return db, accounts, scraper, public, exporter
+
+
+# Each tool call opens its own AccountManager/SessionLock; concurrent MTProto calls in this one
+# process would collide on the per-session file lock. Serialize them instead.
+_MTPROTO_LOCK = asyncio.Lock()
+
+
+def _mtproto_serialized(fn: Callable[..., Awaitable[str]]) -> Callable[..., Awaitable[str]]:
+    @functools.wraps(fn)
+    async def wrapper(*args: Any, **kwargs: Any) -> str:
+        async with _MTPROTO_LOCK:
+            return await fn(*args, **kwargs)
+
+    return wrapper
 
 
 def _dump(obj: Any) -> str:
@@ -121,6 +137,7 @@ async def list_accounts() -> str:
 
 
 @mcp.tool()
+@_mtproto_serialized
 async def list_dialogs(account_id: int | None = None, limit: int = 100) -> str:
     """List Telegram channels, supergroups, groups, and chats the authorized MTProto account has joined."""
     db, accounts, *_ = await _open_services()
@@ -144,6 +161,7 @@ async def list_chats() -> str:
 
 
 @mcp.tool()
+@_mtproto_serialized
 async def scrape_chat(
     target: str,
     limit: int = 200,
@@ -183,6 +201,7 @@ async def scrape_chat(
 
 
 @mcp.tool()
+@_mtproto_serialized
 async def scrape_members(
     target: str,
     limit: int = 1000,
@@ -303,6 +322,7 @@ async def get_overview_stats() -> str:
 
 
 @mcp.tool()
+@_mtproto_serialized
 async def discover_similar_channels(
     target: str,
     depth: int = 1,
@@ -327,6 +347,7 @@ async def discover_similar_channels(
 
 
 @mcp.tool()
+@_mtproto_serialized
 async def global_telegram_search(
     query: str,
     search_type: str = "channels",
@@ -349,6 +370,7 @@ async def global_telegram_search(
 
 
 @mcp.tool()
+@_mtproto_serialized
 async def scrape_stories(
     target: str,
     download_media: bool = True,

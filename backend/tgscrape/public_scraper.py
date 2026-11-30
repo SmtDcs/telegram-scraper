@@ -23,6 +23,11 @@ from .security import extract_text_entities, sanitize_filename, sha256_file
 
 logger = logging.getLogger("tgscrape.public_scraper")
 
+
+class _UserCancelled(Exception):
+    """User-requested cancel (cancel_event). Distinct from asyncio.CancelledError so real task cancellation propagates."""
+
+
 BG_URL_RE = re.compile(r"url\(['\"]?(https?://[^'\")]+)['\"]?\)")
 VIEWS_RE = re.compile(r"([\d.,]+)\s*([KMB])?", re.IGNORECASE)
 COMMA_THOUSANDS_RE = re.compile(r"^\d{1,3}(?:,\d{3})+$")
@@ -413,7 +418,7 @@ class PublicChannelScraper:
 
         for attempt in range(MAX_PAGE_RETRIES + 1):
             if cancel_event and cancel_event.is_set():
-                raise asyncio.CancelledError()
+                raise _UserCancelled()
             try:
                 resp = await client.get(url)
                 if resp.status_code == 200:
@@ -455,7 +460,7 @@ class PublicChannelScraper:
             end_at = asyncio.get_running_loop().time() + delay
             while True:
                 if cancel_event and cancel_event.is_set():
-                    raise asyncio.CancelledError()
+                    raise _UserCancelled()
                 rem = end_at - asyncio.get_running_loop().time()
                 if rem <= 0:
                     break
@@ -541,183 +546,188 @@ class PublicChannelScraper:
         if proxy_url and proxy_url.strip():
             client_kwargs["proxy"] = proxy_url.strip()
 
-        async with _PUBLIC_SCRAPE_SEMAPHORE:
-            async with httpx.AsyncClient(**client_kwargs) as client:
-                while saved < limit:
-                    if await self._wait_if_paused(pause_event, cancel_event):
-                        break
-
-                    url = f"https://t.me/s/{username}"
-                    if before_id is not None:
-                        url += f"?before={before_id}"
-
-                    try:
-                        resp = await self._fetch_page_with_retry(client, url, cancel_event=cancel_event)
-                    except asyncio.CancelledError:
-                        break
-
-                    page = parse_public_html(resp.text, username)
-                    pages_fetched += 1
-
-                    # Detect groups, no-preview channels, or non-existent targets before creating any DB row.
-                    if chat_meta is None:
-                        if not page.messages and not page.has_channel_info:
-                            diag = parse_tme_profile_html(resp.text, username)
-                            raise RuntimeError(diag["explanation"])
-
-                        chat_update: dict[str, Any] = {
-                            "id": chat_id,
-                            "username": page.username,
-                            "title": page.title,
-                            "chat_type": "public_web" if not existing_chat else existing_chat["chat_type"],
-                            "description": page.description,
-                            "participants_count": page.subscribers,
-                        }
-                        # Never overwrite MTProto extra_json on an existing MTProto chat.
-                        if not is_existing_mtproto:
-                            chat_update["extra_json"] = json.dumps(
-                                {"source": "t.me/s", "avatar_url": page.avatar_url},
-                                ensure_ascii=False,
-                            )
-                        chat_meta = await self.db.upsert_chat(chat_update)
-
-                    if not page.messages:
-                        break
-
-                    # Process newest-first
-                    batch = sorted(page.messages, key=lambda x: x["msg_id"], reverse=True)
-                    new_in_page = 0
-                    staged_rows: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
-
-                    for m in batch:
-                        if saved >= limit or await self._wait_if_paused(pause_event, cancel_event):
+        try:
+            async with _PUBLIC_SCRAPE_SEMAPHORE:
+                async with httpx.AsyncClient(**client_kwargs) as client:
+                    while saved < limit:
+                        if await self._wait_if_paused(pause_event, cancel_event):
                             break
-                        mid = m["msg_id"]
-                        if mid in seen_ids:
-                            continue
-                        seen_ids.add(mid)
-                        new_in_page += 1
 
-                        media_entries: list[dict[str, Any]] = []
-                        if m["media_type"]:
-                            urls_to_process: list[str] = list(m.get("media_urls") or [])
-                            if not urls_to_process and m.get("media_remote_url"):
-                                urls_to_process = [m["media_remote_url"]]
-                            if not urls_to_process:
-                                urls_to_process = [""]
+                        url = f"https://t.me/s/{username}"
+                        if before_id is not None:
+                            url += f"?before={before_id}"
 
-                            for idx, remote_url in enumerate(urls_to_process, start=1):
-                                if idx > 1 and await self._wait_if_paused(pause_event, cancel_event):
-                                    break
-                                suffix = "" if idx == 1 else f"_{idx}"
-                                default_ext = _default_media_ext(m["media_type"])
-                                default_fname = sanitize_filename(f"{mid}_{m['media_type']}{suffix}{default_ext}")
+                        try:
+                            resp = await self._fetch_page_with_retry(client, url, cancel_event=cancel_event)
+                        except _UserCancelled:
+                            break
 
-                                local_path = ""
-                                sha = ""
-                                fsize = 0
-                                downloaded = 0
-                                file_name = default_fname
+                        page = parse_public_html(resp.text, username)
+                        pages_fetched += 1
 
-                                if download_media and remote_url:
-                                    dl_res = await self._download_remote_media(
-                                        client,
-                                        chat_id,
-                                        mid,
-                                        m["media_type"],
-                                        remote_url,
-                                        file_suffix=suffix,
+                        # Detect groups, no-preview channels, or non-existent targets before creating any DB row.
+                        if chat_meta is None:
+                            if not page.messages and not page.has_channel_info:
+                                diag = parse_tme_profile_html(resp.text, username)
+                                raise RuntimeError(diag["explanation"])
+
+                            chat_update: dict[str, Any] = {
+                                "id": chat_id,
+                                "username": page.username,
+                                "title": page.title,
+                                "chat_type": "public_web" if not existing_chat else existing_chat["chat_type"],
+                                "description": page.description,
+                                "participants_count": page.subscribers,
+                            }
+                            # Never overwrite MTProto extra_json on an existing MTProto chat.
+                            if not is_existing_mtproto:
+                                chat_update["extra_json"] = json.dumps(
+                                    {"source": "t.me/s", "avatar_url": page.avatar_url},
+                                    ensure_ascii=False,
+                                )
+                            chat_meta = await self.db.upsert_chat(chat_update)
+
+                        if not page.messages:
+                            break
+
+                        # Process newest-first
+                        batch = sorted(page.messages, key=lambda x: x["msg_id"], reverse=True)
+                        new_in_page = 0
+                        staged_rows: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+
+                        for m in batch:
+                            if saved >= limit or await self._wait_if_paused(pause_event, cancel_event):
+                                break
+                            mid = m["msg_id"]
+                            if mid in seen_ids:
+                                continue
+                            seen_ids.add(mid)
+                            new_in_page += 1
+
+                            media_entries: list[dict[str, Any]] = []
+                            if m["media_type"]:
+                                urls_to_process: list[str] = list(m.get("media_urls") or [])
+                                if not urls_to_process and m.get("media_remote_url"):
+                                    urls_to_process = [m["media_remote_url"]]
+                                if not urls_to_process:
+                                    urls_to_process = [""]
+
+                                for idx, remote_url in enumerate(urls_to_process, start=1):
+                                    if idx > 1 and await self._wait_if_paused(pause_event, cancel_event):
+                                        break
+                                    suffix = "" if idx == 1 else f"_{idx}"
+                                    default_ext = _default_media_ext(m["media_type"])
+                                    default_fname = sanitize_filename(f"{mid}_{m['media_type']}{suffix}{default_ext}")
+
+                                    local_path = ""
+                                    sha = ""
+                                    fsize = 0
+                                    downloaded = 0
+                                    file_name = default_fname
+
+                                    if download_media and remote_url:
+                                        dl_res = await self._download_remote_media(
+                                            client,
+                                            chat_id,
+                                            mid,
+                                            m["media_type"],
+                                            remote_url,
+                                            file_suffix=suffix,
+                                        )
+                                        if dl_res:
+                                            local_path, sha, fsize, file_name, newly_downloaded = dl_res
+                                            downloaded = 1
+                                            if newly_downloaded:
+                                                media_dl += 1
+                                                await asyncio.sleep(random.uniform(0.2, 0.5))
+
+                                    media_entries.append(
+                                        {
+                                            "sha256": sha,
+                                            "chat_id": chat_id,
+                                            "msg_id": mid,
+                                            "media_type": m["media_type"],
+                                            "file_name": file_name,
+                                            "file_size": fsize,
+                                            "local_path": local_path,
+                                            "remote_url": remote_url,
+                                            "downloaded": downloaded,
+                                            "downloaded_at": datetime.now(timezone.utc).isoformat() if downloaded else None,
+                                        }
                                     )
-                                    if dl_res:
-                                        local_path, sha, fsize, file_name, newly_downloaded = dl_res
-                                        downloaded = 1
-                                        if newly_downloaded:
-                                            media_dl += 1
-                                            await asyncio.sleep(random.uniform(0.2, 0.5))
 
-                                media_entries.append(
-                                    {
-                                        "sha256": sha,
-                                        "chat_id": chat_id,
-                                        "msg_id": mid,
-                                        "media_type": m["media_type"],
-                                        "file_name": file_name,
-                                        "file_size": fsize,
-                                        "local_path": local_path,
-                                        "remote_url": remote_url,
-                                        "downloaded": downloaded,
-                                        "downloaded_at": datetime.now(timezone.utc).isoformat() if downloaded else None,
-                                    }
-                                )
+                            staged_rows.append((m, media_entries))
+                            saved += 1
 
-                        staged_rows.append((m, media_entries))
-                        saved += 1
-                        max_msg_id = max(max_msg_id, mid)
-                        min_msg_id = mid if min_msg_id == 0 else min(min_msg_id, mid)
+                        if staged_rows:
+                            async with self.db.write_tx():
+                                for m, media_entries in staged_rows:
+                                    primary_media_id: int | None = None
+                                    for idx, ment in enumerate(media_entries):
+                                        mid_row = await self.db.upsert_media(ment, commit=False)
+                                        if idx == 0:
+                                            primary_media_id = mid_row
 
-                    if staged_rows:
-                        async with self.db.write_tx():
-                            for m, media_entries in staged_rows:
-                                primary_media_id: int | None = None
-                                for idx, ment in enumerate(media_entries):
-                                    mid_row = await self.db.upsert_media(ment, commit=False)
-                                    if idx == 0:
-                                        primary_media_id = mid_row
+                                    await self.db.upsert_message(
+                                        {
+                                            "chat_id": chat_id,
+                                            "msg_id": m["msg_id"],
+                                            "date": m["date"],
+                                            "sender_name": m["sender_name"],
+                                            "sender_username": m["sender_username"],
+                                            "post_author": m["post_author"],
+                                            "text": m["text"],
+                                            "raw_text": m["raw_text"],
+                                            "views": m["views"],
+                                            "replies_count": m["replies_count"],
+                                            "reply_to_msg_id": m["reply_to_msg_id"],
+                                            "fwd_from_name": m["fwd_from_name"],
+                                            "reactions_json": m["reactions_json"],
+                                            "has_media": m["has_media"],
+                                            "media_type": m["media_type"],
+                                            "media_id": primary_media_id,
+                                            "is_service": m["is_service"],
+                                            "permalink": m["permalink"],
+                                        },
+                                        extracted_entities=m["extracted_entities"],
+                                        commit=False,
+                                    )
+                            # Checkpoint only advances over rows whose transaction committed.
+                            for m, _entries in staged_rows:
+                                mid = m["msg_id"]
+                                max_msg_id = max(max_msg_id, mid)
+                                min_msg_id = mid if min_msg_id == 0 else min(min_msg_id, mid)
 
-                                await self.db.upsert_message(
-                                    {
-                                        "chat_id": chat_id,
-                                        "msg_id": m["msg_id"],
-                                        "date": m["date"],
-                                        "sender_name": m["sender_name"],
-                                        "sender_username": m["sender_username"],
-                                        "post_author": m["post_author"],
-                                        "text": m["text"],
-                                        "raw_text": m["raw_text"],
-                                        "views": m["views"],
-                                        "replies_count": m["replies_count"],
-                                        "reply_to_msg_id": m["reply_to_msg_id"],
-                                        "fwd_from_name": m["fwd_from_name"],
-                                        "reactions_json": m["reactions_json"],
-                                        "has_media": m["has_media"],
-                                        "media_type": m["media_type"],
-                                        "media_id": primary_media_id,
-                                        "is_service": m["is_service"],
-                                        "permalink": m["permalink"],
-                                    },
-                                    extracted_entities=m["extracted_entities"],
-                                    commit=False,
-                                )
+                        if on_progress:
+                            await on_progress(
+                                saved,
+                                limit,
+                                f"Scraped {saved} posts from @{username} (page {pages_fetched})",
+                            )
 
-                    if on_progress:
-                        await on_progress(
-                            saved,
-                            limit,
-                            f"Scraped {saved} posts from @{username} (page {pages_fetched})",
+                        if new_in_page == 0 or (cancel_event and cancel_event.is_set()):
+                            break
+                        next_before = page.prev_before_id or min(m["msg_id"] for m in page.messages)
+                        if next_before is None or next_before == before_id or next_before <= 1:
+                            break
+                        before_id = next_before
+                        await asyncio.sleep(
+                            random.uniform(self.settings.default_min_delay, self.settings.default_max_delay)
                         )
-
-                    if new_in_page == 0 or (cancel_event and cancel_event.is_set()):
-                        break
-                    next_before = page.prev_before_id or min(m["msg_id"] for m in page.messages)
-                    if next_before is None or next_before == before_id or next_before <= 1:
-                        break
-                    before_id = next_before
-                    await asyncio.sleep(
-                        random.uniform(self.settings.default_min_delay, self.settings.default_max_delay)
-                    )
-
-        if chat_meta:
-            prev_max = int(chat_meta.get("last_scraped_msg_id") or 0)
-            prev_min = int(chat_meta.get("min_scraped_msg_id") or 0)
-            final_min = min(min_msg_id, prev_min) if (min_msg_id > 0 and prev_min > 0) else (min_msg_id or prev_min)
-            await self.db.upsert_chat(
-                {
-                    "id": chat_id,
-                    "last_scraped_msg_id": max(max_msg_id, prev_max),
-                    "min_scraped_msg_id": final_min,
-                    "last_scraped_at": datetime.now(timezone.utc).isoformat(),
-                }
-            )
+        finally:
+            # Save the progress checkpoint for pages already written, even on error/cancel.
+            if chat_meta:
+                prev_max = int(chat_meta.get("last_scraped_msg_id") or 0)
+                prev_min = int(chat_meta.get("min_scraped_msg_id") or 0)
+                final_min = min(min_msg_id, prev_min) if (min_msg_id > 0 and prev_min > 0) else (min_msg_id or prev_min)
+                await self.db.upsert_chat(
+                    {
+                        "id": chat_id,
+                        "last_scraped_msg_id": max(max_msg_id, prev_max),
+                        "min_scraped_msg_id": final_min,
+                        "last_scraped_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                )
 
         return {
             "chat_id": chat_id,
@@ -791,6 +801,7 @@ class PublicChannelScraper:
                 part_path = target_dir / f"{fname}.part"
 
                 total_bytes = 0
+                write_buf = bytearray()
                 with part_path.open("wb") as fh:
                     async for chunk in resp.aiter_bytes(chunk_size=65536):
                         if not chunk:
@@ -800,7 +811,14 @@ class PublicChannelScraper:
                             fh.close()
                             part_path.unlink(missing_ok=True)
                             return None
-                        fh.write(chunk)
+                        write_buf += chunk
+                        if len(write_buf) >= 1 << 20:
+                            # Blocking disk writes (up to max media size) must not run on the event loop.
+                            await asyncio.to_thread(fh.write, bytes(write_buf))
+                            write_buf.clear()
+                    if write_buf:
+                        await asyncio.to_thread(fh.write, bytes(write_buf))
+                        write_buf.clear()
 
                 if total_bytes == 0:
                     part_path.unlink(missing_ok=True)

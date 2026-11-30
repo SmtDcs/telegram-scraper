@@ -6,7 +6,6 @@ import {
   FileAudio,
   FileText,
   Film,
-  Image as ImageIcon,
   Sticker,
   Video,
 } from "lucide-react";
@@ -20,11 +19,11 @@ const MEDIA_TABS: [string, string][] = [
   ["", "Tümü"],
   ["photo", "Fotoğraf"],
   ["video", "Video"],
-  ["video_note", "Video Notu"],
-  ["animation", "GIF / Animasyon"],
+  ["video_note", "Video mesajı"],
+  ["animation", "GIF"],
   ["sticker", "Çıkartma"],
   ["document", "Belge"],
-  ["voice", "Sesli"],
+  ["voice", "Ses kaydı"],
   ["audio", "Müzik"],
 ];
 
@@ -75,16 +74,17 @@ export default function MediaPage({ notify }: Props) {
             setChatId(e.target.value);
             setPage(0);
           }}
+          aria-label="Kanal"
           className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
         >
-          <option value="">Tüm Kanallar</option>
+          <option value="">Tüm kanallar</option>
           {chats.map((c) => (
             <option key={c.id} value={c.id}>
               {c.title}
             </option>
           ))}
         </select>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
           {MEDIA_TABS.map(([val, lbl]) => (
             <button
               key={val}
@@ -92,17 +92,17 @@ export default function MediaPage({ notify }: Props) {
                 setMediaType(val);
                 setPage(0);
               }}
-              className={`text-xs px-3 py-1.5 rounded-xl border cursor-pointer ${
+              className={`text-sm px-1 py-1 border-b-2 cursor-pointer ${
                 mediaType === val
-                  ? "bg-sky-500/20 border-sky-500 text-sky-300"
-                  : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
+                  ? "border-sky-500 text-white font-medium"
+                  : "border-transparent text-slate-400 hover:text-white"
               }`}
             >
               {lbl}
             </button>
           ))}
         </div>
-        <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+        <label className="flex items-center gap-1.5 text-sm text-slate-300 cursor-pointer">
           <input
             type="checkbox"
             checked={showUndownloaded}
@@ -112,29 +112,29 @@ export default function MediaPage({ notify }: Props) {
             }}
             className="accent-sky-500"
           />
-          İndirilmemiş medyaları da göster
+          İndirilmemiş dosyaları da göster
         </label>
-        <span className="ml-auto text-xs text-slate-400">
-          {total.toLocaleString("tr-TR")} {showUndownloaded ? "toplam medya" : "indirilen medya"}
+        <span className="ml-auto text-sm text-slate-400">
+          {total.toLocaleString("tr-TR")} {showUndownloaded ? "medya dosyası" : "indirilmiş dosya"}
         </span>
       </div>
 
       {items.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-800 p-12 text-center text-slate-500 text-sm">
+        <div className="rounded-2xl border border-dashed border-slate-700 p-12 text-center text-slate-500 text-sm">
           {showUndownloaded
-            ? "Eşleşen medya kaydı bulunamadı."
-            : 'Henüz indirilmiş medya dosyası yok. Hedef kazırken "Medya indir" seçeneğini aktif et veya "İndirilmemiş medyaları da göster" kutusunu işaretle.'}
+            ? "Bu filtreyle eşleşen medya yok. Başka bir kanal veya tür seç."
+            : "İndirilmiş medya yok. Arşivlerken medyayı da indir ya da \"İndirilmemiş dosyaları da göster\" kutusunu işaretle."}
         </div>
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
           {items.map((m) => {
             const isDownloaded = Boolean(m.downloaded && m.local_path);
             const fileUrl = authUrl(`/api/media/${m.id}/file`);
             return (
-              <div key={m.id} className="rounded-2xl border border-slate-800 bg-slate-900/70 overflow-hidden flex flex-col">
+              <div key={m.id} className="flex flex-col">
                 <div
                   onClick={() => isDownloaded && setLightbox(m)}
-                  className={`h-44 bg-slate-950 flex items-center justify-center overflow-hidden relative group ${
+                  className={`h-44 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center overflow-hidden relative group ${
                     isDownloaded ? "cursor-pointer" : "opacity-70"
                   }`}
                 >
@@ -148,7 +148,7 @@ export default function MediaPage({ notify }: Props) {
                       loading="lazy"
                     />
                   ) : m.media_type === "video_note" ? (
-                    <Video className="w-10 h-10 text-cyan-400" />
+                    <Video className="w-10 h-10 text-sky-400" />
                   ) : m.media_type === "video" || m.media_type === "animation" ? (
                     <Film className="w-10 h-10 text-sky-400" />
                   ) : m.media_type === "sticker" ? (
@@ -158,23 +158,23 @@ export default function MediaPage({ notify }: Props) {
                   ) : (
                     <FileText className="w-10 h-10 text-violet-400" />
                   )}
-                  <span className="absolute top-2 left-2 text-[10px] uppercase font-bold bg-black/70 text-slate-200 px-2 py-0.5 rounded">
+                  <span className="absolute top-2 left-2 text-[11px] font-medium bg-slate-950/80 text-slate-200 px-2 py-0.5 rounded">
                     {m.media_type}
                   </span>
                   {!isDownloaded && (
-                    <span className="absolute top-2 right-2 text-[10px] font-semibold bg-amber-500/20 border border-amber-500/40 text-amber-300 px-2 py-0.5 rounded">
+                    <span className="absolute top-2 right-2 text-[11px] font-medium bg-slate-950/80 text-amber-400 px-2 py-0.5 rounded">
                       İndirilmedi
                     </span>
                   )}
                 </div>
-                <div className="p-3 text-xs space-y-1 flex-1 flex flex-col justify-between">
+                <div className="pt-2.5 text-sm space-y-1 flex-1 flex flex-col justify-between">
                   <div>
                     <div className="font-medium text-white truncate" title={m.file_name}>
                       {m.file_name || `${m.media_type}_${m.msg_id}`}
                     </div>
-                    <div className="text-slate-400 truncate">{m.chat_title || m.chat_id}</div>
+                    <div className="text-xs text-slate-500 truncate">{m.chat_title || m.chat_id}</div>
                   </div>
-                  <div className="flex items-center justify-between pt-2 text-slate-500">
+                  <div className="flex items-center justify-between pt-1 text-xs text-slate-500">
                     <span>{formatBytes(m.file_size)}</span>
                     {isDownloaded ? (
                       <a
@@ -185,7 +185,7 @@ export default function MediaPage({ notify }: Props) {
                         <Download className="w-3.5 h-3.5" /> İndir
                       </a>
                     ) : (
-                      <span className="text-slate-600">Bekliyor</span>
+                      <span className="text-slate-500">İndirilmedi</span>
                     )}
                   </div>
                 </div>
@@ -198,21 +198,21 @@ export default function MediaPage({ notify }: Props) {
       {/* Pagination */}
       {total > limit && (
         <div className="flex items-center justify-between pt-2">
-          <span className="text-xs text-slate-400">
+          <span className="text-sm text-slate-400">
             Sayfa {page + 1} / {totalPages}
           </span>
           <div className="flex gap-2">
             <button
               disabled={page === 0}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white disabled:opacity-40 cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" /> Önceki
             </button>
             <button
               disabled={(page + 1) * limit >= total}
               onClick={() => setPage((p) => p + 1)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white disabled:opacity-40 cursor-pointer"
             >
               Sonraki <ChevronRight className="w-4 h-4" />
             </button>
@@ -232,9 +232,9 @@ export default function MediaPage({ notify }: Props) {
           >
             <div className="flex items-center justify-between text-sm">
               <div className="font-semibold text-white truncate flex items-center gap-2">
-                <ImageIcon className="w-4 h-4 text-sky-400" /> {lightbox.file_name}
+                {lightbox.file_name}
               </div>
-              <button onClick={() => setLightbox(null)} className="text-slate-400 hover:text-white text-xs cursor-pointer">
+              <button onClick={() => setLightbox(null)} className="text-slate-400 hover:text-white text-sm cursor-pointer">
                 Kapat
               </button>
             </div>
@@ -267,12 +267,12 @@ export default function MediaPage({ notify }: Props) {
                   download={lightbox.file_name}
                   className="bg-sky-500 text-slate-950 font-semibold px-4 py-2 rounded-xl text-sm"
                 >
-                  Dosyayı İndir ({formatBytes(lightbox.file_size)})
+                  Dosyayı indir ({formatBytes(lightbox.file_size)})
                 </a>
               )}
             </div>
-            {lightbox.msg_text && <p className="text-xs text-slate-300 line-clamp-4">{lightbox.msg_text}</p>}
-            <div className="text-xs text-slate-500 flex justify-between">
+            {lightbox.msg_text && <p className="archive-text !text-[14px] line-clamp-4">{lightbox.msg_text}</p>}
+            <div className="text-xs text-slate-500 flex justify-between gap-3">
               <span>
                 {lightbox.chat_title} · #{lightbox.msg_id} · {formatDate(lightbox.msg_date)}
               </span>
@@ -281,7 +281,7 @@ export default function MediaPage({ notify }: Props) {
                 download={lightbox.file_name}
                 className="text-sky-400 hover:underline"
               >
-                İndir ↗
+                İndir
               </a>
             </div>
           </div>

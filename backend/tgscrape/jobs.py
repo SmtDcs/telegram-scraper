@@ -17,8 +17,12 @@ from .ai_engine import AIEngine
 from .db import Database, utcnow_iso
 from .public_scraper import PublicChannelScraper
 from .scraper import TelegramScraper
+from .security import mask_proxy_url
 
 logger = logging.getLogger("tgscrape.jobs")
+
+# Job types whose runners honour pause_event/cancel_event cooperatively.
+PAUSABLE_JOB_TYPES = frozenset({"scrape_messages", "scrape_members", "download_media", "scrape_public"})
 
 BroadcastCB = Callable[[dict[str, Any]], Coroutine[Any, Any, None]]
 
@@ -180,9 +184,14 @@ class JobManager:
         await self.reload_schedules()
 
     async def shutdown(self) -> None:
+        tasks = []
         for rj in list(self.running.values()):
             rj.cancel_event.set()
             rj.task.cancel()
+            tasks.append(rj.task)
+        if tasks:
+            # Let runners record their final status before the DB/clients are closed.
+            await asyncio.wait(tasks, timeout=10.0)
         if self._scheduler_started:
             self.scheduler.shutdown(wait=False)
             self._scheduler_started = False
@@ -280,12 +289,16 @@ class JobManager:
             if c:
                 chat_title = c["title"]
 
+        stored_params = dict(params)
+        if stored_params.get("proxy_url"):
+            # Job rows are returned by /api/jobs and broadcast over /ws: never persist proxy credentials.
+            stored_params["proxy_url"] = mask_proxy_url(str(stored_params["proxy_url"]))
         job_row = await self.db.create_job(
             job_type=job_type,
             account_id=account_id,
             chat_id=chat_id,
             chat_title=str(chat_title),
-            params=params,
+            params=stored_params,
         )
         jid = int(job_row["id"])
         cancel_ev = asyncio.Event()
@@ -555,9 +568,11 @@ class JobManager:
                 wait_msg = str(exc).strip() or (
                     f"Paused due to Telegram FloodWait ({wait_s}s)" if wait_s else "Paused due to Telegram FloodWait"
                 )
+                # The runner exits here, so the job cannot be resumed in-place: mark it failed
+                # (re-run later; scrapes resume from their checkpoint).
                 await self.db.update_job(
                     jid,
-                    status="paused",
+                    status="failed",
                     message=wait_msg[:400],
                     errors_count=1,
                     finished_at=utcnow_iso(),
@@ -605,7 +620,10 @@ class JobManager:
 
     async def pause_job(self, job_id: int) -> dict[str, Any] | None:
         rj = self.running.get(job_id)
-        if rj:
+        if rj and not rj.task.done():
+            job = await self.db.get_job(job_id)
+            if job and job.get("job_type") not in PAUSABLE_JOB_TYPES:
+                raise ValueError(f"Job type '{job.get('job_type')}' does not support pause; cancel it instead.")
             rj.pause_event.set()
             await self.db.update_job(job_id, status="paused", message="Paused by user")
             await self._broadcast_job(job_id)
@@ -624,6 +642,10 @@ class JobManager:
         if rj:
             rj.cancel_event.set()
             rj.pause_event.clear()
+            job = await self.db.get_job(job_id)
+            if job and job.get("job_type") not in PAUSABLE_JOB_TYPES:
+                # AI/discovery jobs don't poll cancel_event; interrupt the task directly.
+                rj.task.cancel()
             await self.db.update_job(job_id, status="cancelled", message="Cancelling...")
             await self._broadcast_job(job_id)
         return await self.db.get_job(job_id)

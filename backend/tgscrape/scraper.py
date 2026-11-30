@@ -35,7 +35,6 @@ from telethon.tl.functions.messages import (
     SearchGlobalRequest,
     TranscribeAudioRequest,
 )
-from telethon.tl.functions.stats import GetBroadcastStatsRequest
 from telethon.tl.functions.stories import GetPeerStoriesRequest
 from telethon.tl.functions.users import GetFullUserRequest
 from telethon.utils import get_input_channel
@@ -47,6 +46,8 @@ from telethon.tl.types import (
     Chat,
     ChatInvite,
     ChatInviteAlready,
+    ChatParticipantAdmin,
+    ChatParticipantCreator,
     DocumentAttributeAnimated,
     DocumentAttributeAudio,
     DocumentAttributeFilename,
@@ -55,6 +56,7 @@ from telethon.tl.types import (
     InputChannel,
     InputMessagesFilterEmpty,
     InputPeerChannel,
+    InputPeerChat,
     InputPeerEmpty,
     InputPeerUser,
     Message,
@@ -96,7 +98,12 @@ FATAL_TELETHON_ERRORS = (
     SessionRevokedError,
 )
 
+class _BatchFlushError(Exception):
+    """A staged message batch failed to commit (DB error); the batch is kept staged for retry."""
+
+
 MAX_BIO_FETCHES_PER_RUN = 40
+MAX_MEMBER_QUERY_FLOOD_RETRIES = 3
 FLOOD_WAIT_CIRCUIT_BREAKER_LIMIT = 2
 PUBLIC_WEB_SYNTHETIC_ID_THRESHOLD = -1_999_999_999_999
 
@@ -879,29 +886,44 @@ class TelegramScraper:
         comments_saved = 0
         media_dl = 0
         errors = 0
-        max_msg_id = last_scraped
-        min_msg_id = min_scraped
+        # Checkpoint only advances over messages whose batch actually committed.
+        committed_max_id = last_scraped
+        committed_min_id = min_scraped
         flood_wait_state = {"count": 0}
 
         # Staged entries: (msg_row, extracted_entities, existing_media_id, media_row, sender_user)
         pending_batch: list[tuple[dict[str, Any], list[tuple[str, str]], int | None, dict[str, Any] | None, User | None]] = []
 
         async def _flush_batch() -> None:
+            nonlocal committed_max_id, committed_min_id
             if not pending_batch:
                 return
             items = list(pending_batch)
-            pending_batch.clear()
-            async with self.db.write_tx():
-                for row, extracted, existing_mid, media_row, sender_user in items:
-                    if existing_mid is not None:
-                        row["media_id"] = existing_mid
-                    elif media_row is not None:
-                        row["media_id"] = await self.db.upsert_media(media_row, commit=False)
-                    await self.db.upsert_message(row, extracted_entities=extracted, commit=False)
-                    if sender_user is not None:
-                        await self.db.upsert_user(_user_to_dict(sender_user), commit=False)
-                        await self.db.upsert_chat_member(chat_id, sender_user.id, role="sender", commit=False)
+            try:
+                async with self.db.write_tx():
+                    for row, extracted, existing_mid, media_row, sender_user in items:
+                        if existing_mid is not None:
+                            row["media_id"] = existing_mid
+                        elif media_row is not None:
+                            row["media_id"] = await self.db.upsert_media(media_row, commit=False)
+                        await self.db.upsert_message(row, extracted_entities=extracted, commit=False)
+                        if sender_user is not None:
+                            await self.db.upsert_user(_user_to_dict(sender_user), commit=False)
+                            await self.db.upsert_chat_member(chat_id, sender_user.id, role="sender", commit=False)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # Tx rolled back: keep the items staged so they are retried / never silently skipped.
+                raise _BatchFlushError(str(exc)) from exc
+            # Commit succeeded: only now drop them from the staging list and advance the checkpoint.
+            del pending_batch[: len(items)]
+            for row, *_rest in items:
+                mid = int(row["msg_id"])
+                committed_max_id = max(committed_max_id, mid)
+                committed_min_id = mid if committed_min_id == 0 else min(committed_min_id, mid)
 
+        loop_finished = False
+        final_flush_error: _BatchFlushError | None = None
         try:
             while True:
                 if await self._wait_if_paused(pause_event, cancel_event):
@@ -981,8 +1003,6 @@ class TelegramScraper:
                             pending_batch.append((row, extracted, existing_mid, media_row, sender_user))
 
                             saved += 1
-                            max_msg_id = max(max_msg_id, msg.id)
-                            min_msg_id = msg.id if min_msg_id == 0 else min(min_msg_id, msg.id)
                             if reverse_mode:
                                 cursor_min_id = max(cursor_min_id, msg.id)
                             else:
@@ -1020,7 +1040,7 @@ class TelegramScraper:
                                     random.uniform(self.settings.default_min_delay, self.settings.default_max_delay)
                                 )
 
-                        except (FloodWaitError, FloodWaitExceededError, AccountSafetyError):
+                        except (FloodWaitError, FloodWaitExceededError, AccountSafetyError, _BatchFlushError):
                             raise
                         except Exception as exc:
                             await self.accounts.handle_telethon_error(aid, exc)
@@ -1061,16 +1081,24 @@ class TelegramScraper:
 
                 if done_iterating or not yielded_any:
                     break
+            loop_finished = True
         finally:
-            await _flush_batch()
+            try:
+                await _flush_batch()
+            except _BatchFlushError as flush_exc:
+                final_flush_error = flush_exc
+                logger.error("Final batch flush failed in %s; %d staged msgs not saved: %s", chat_id, len(pending_batch), flush_exc)
             await self.db.upsert_chat(
                 {
                     "id": chat_id,
-                    "last_scraped_msg_id": max_msg_id,
-                    "min_scraped_msg_id": min_msg_id,
+                    "last_scraped_msg_id": committed_max_id,
+                    "min_scraped_msg_id": committed_min_id,
                     "last_scraped_at": datetime.now(timezone.utc).isoformat(),
                 }
             )
+            if loop_finished and final_flush_error is not None:
+                # Normal completion but the last batch never committed: don't report a clean success.
+                raise final_flush_error
 
         if on_progress:
             await on_progress(
@@ -1133,70 +1161,78 @@ class TelegramScraper:
                         await self.db.upsert_user(_user_to_dict(sender_user), commit=False)
                         await self.db.upsert_chat_member(row["chat_id"], sender_user.id, role="sender", commit=False)
 
-        try:
-            async for reply in client.iter_messages(entity, reply_to=post_id, limit=max_comments):
-                if await self._wait_if_paused(pause_event, cancel_event):
-                    break
+        fw_attempts = 0
+        while True:
+            try:
+                async for reply in client.iter_messages(entity, reply_to=post_id, limit=max_comments):
+                    if await self._wait_if_paused(pause_event, cancel_event):
+                        break
 
-                reply_cid = getattr(reply, "chat_id", None)
-                target_cid = int(reply_cid) if reply_cid is not None else int(linked_cid or chat_id)
+                    reply_cid = getattr(reply, "chat_id", None)
+                    target_cid = int(reply_cid) if reply_cid is not None else int(linked_cid or chat_id)
 
-                if target_cid not in ensured_cids:
-                    if not await self.db.get_chat(target_cid):
-                        await self.db.upsert_chat(
-                            {
-                                "id": target_cid,
-                                "title": f"{(chat_row or {}).get('title', str(chat_id))} (Comments)",
-                                "chat_type": "supergroup",
-                                "account_id": account_id,
-                            }
-                        )
-                    ensured_cids.add(target_cid)
+                    if target_cid not in ensured_cids:
+                        if not await self.db.get_chat(target_cid):
+                            await self.db.upsert_chat(
+                                {
+                                    "id": target_cid,
+                                    "title": f"{(chat_row or {}).get('title', str(chat_id))} (Comments)",
+                                    "chat_type": "supergroup",
+                                    "account_id": account_id,
+                                }
+                            )
+                        ensured_cids.add(target_cid)
 
-                row, extracted = extract_mtproto_message(reply, target_cid, "")
-                row["chat_id"] = target_cid
-                row["reply_to_top_id"] = post_id
-                if not row.get("reply_to_msg_id"):
-                    row["reply_to_msg_id"] = post_id
+                    row, extracted = extract_mtproto_message(reply, target_cid, "")
+                    row["chat_id"] = target_cid
+                    row["reply_to_top_id"] = post_id
+                    if not row.get("reply_to_msg_id"):
+                        row["reply_to_msg_id"] = post_id
 
-                # Preserve accurate original channel post + comment link.
-                if chat_username:
-                    row["permalink"] = f"https://t.me/{chat_username}/{post_id}?comment={reply.id}"
-                elif str(chat_id).startswith("-100"):
-                    row["permalink"] = f"https://t.me/c/{str(chat_id)[4:]}/{post_id}?comment={reply.id}"
+                    # Preserve accurate original channel post + comment link.
+                    if chat_username:
+                        row["permalink"] = f"https://t.me/{chat_username}/{post_id}?comment={reply.id}"
+                    elif str(chat_id).startswith("-100"):
+                        row["permalink"] = f"https://t.me/c/{str(chat_id)[4:]}/{post_id}?comment={reply.id}"
 
-                sender_user = reply.sender if isinstance(getattr(reply, "sender", None), User) else None
-                staged_comments.append((row, extracted, sender_user))
-                count += 1
+                    sender_user = reply.sender if isinstance(getattr(reply, "sender", None), User) else None
+                    staged_comments.append((row, extracted, sender_user))
+                    count += 1
 
-                if len(staged_comments) >= 25:
-                    await _flush_comments()
+                    if len(staged_comments) >= 25:
+                        await _flush_comments()
 
-            await _flush_comments()
-        except (MsgIdInvalidError, ChannelPrivateError):
-            await _flush_comments()
-        except FloodWaitError as fw:
-            await _flush_comments()
-            fw_cnt = 1
-            if flood_wait_state is not None:
-                flood_wait_state["count"] += 1
-                fw_cnt = flood_wait_state["count"]
-            await self._sleep_safe(
-                account_id,
-                fw.seconds,
-                on_progress,
-                progress_current=progress_current,
-                progress_total=progress_total,
-                flood_wait_count=fw_cnt,
-                cancel_event=cancel_event,
-            )
-        except (FloodWaitExceededError, AccountSafetyError):
-            await _flush_comments()
-            raise
-        except Exception as exc:
-            await _flush_comments()
-            await self.accounts.handle_telethon_error(account_id, exc)
-            logger.debug("Could not scrape comments for post %s: %s", post_id, exc)
+                await _flush_comments()
+            except (MsgIdInvalidError, ChannelPrivateError):
+                await _flush_comments()
+            except FloodWaitError as fw:
+                await _flush_comments()
+                fw_cnt = 1
+                if flood_wait_state is not None:
+                    flood_wait_state["count"] += 1
+                    fw_cnt = flood_wait_state["count"]
+                await self._sleep_safe(
+                    account_id,
+                    fw.seconds,
+                    on_progress,
+                    progress_current=progress_current,
+                    progress_total=progress_total,
+                    flood_wait_count=fw_cnt,
+                    cancel_event=cancel_event,
+                )
+                fw_attempts += 1
+                if fw_attempts < 2 and not (cancel_event and cancel_event.is_set()):
+                    # Retry once after the cooldown (comment upserts are idempotent; recount from scratch).
+                    count = 0
+                    continue
+            except (FloodWaitExceededError, AccountSafetyError):
+                await _flush_comments()
+                raise
+            except Exception as exc:
+                await _flush_comments()
+                await self.accounts.handle_telethon_error(account_id, exc)
+                logger.debug("Could not scrape comments for post %s: %s", post_id, exc)
+            break
 
         return count
 
@@ -1241,6 +1277,9 @@ class TelegramScraper:
         fallback_used = False
         bio_fetches = 0
         flood_waits_in_job = 0
+        partial = False
+        # Basic groups (telethon Chat): participants are ChatParticipant*, and the admin filter is ignored.
+        is_basic_group = isinstance(entity, InputPeerChat) or (chat_id < 0 and not str(chat_id).startswith("-100"))
         pending_users: list[tuple[dict[str, Any], int, str, str, str]] = []
 
         async def _flush_users() -> None:
@@ -1297,38 +1336,40 @@ class TelegramScraper:
             pending_users.append((_user_to_dict(u, bio=bio, avatar_path=avatar_path), u.id, role, admin_title, joined_at))
 
         try:
-            # 1. Admins & Creator first
-            try:
-                async for u in client.iter_participants(entity, filter=ChannelParticipantsAdmins):
-                    if await self._wait_if_paused(pause_event, cancel_event):
-                        break
-                    part = getattr(u, "participant", None)
-                    role = "creator" if isinstance(part, ChannelParticipantCreator) else "admin"
-                    title = getattr(part, "rank", "") or ""
-                    joined = _iso(getattr(part, "date", None))
-                    await _store_user(u, role=role, admin_title=title, joined_at=joined)
-                    saved_ids.add(u.id)
-                    admins_count += 1
-                await _flush_users()
-            except FloodWaitError as fw:
-                await _flush_users()
-                flood_waits_in_job += 1
-                await self._sleep_safe(
-                    aid,
-                    fw.seconds,
-                    on_progress,
-                    progress_current=len(saved_ids),
-                    progress_total=limit,
-                    flood_wait_count=flood_waits_in_job,
-                    cancel_event=cancel_event,
-                )
-            except (FloodWaitExceededError, AccountSafetyError):
-                await _flush_users()
-                raise
-            except Exception as exc:
-                await _flush_users()
-                await self.accounts.handle_telethon_error(aid, exc)
-                logger.debug("Admin scrape skipped for %s: %s", chat_id, exc)
+            # 1. Admins & Creator first (basic groups ignore the admin filter and would return every member as admin;
+            #    their roles are derived from ChatParticipant* in step 2 instead)
+            if not is_basic_group:
+                try:
+                    async for u in client.iter_participants(entity, filter=ChannelParticipantsAdmins):
+                        if await self._wait_if_paused(pause_event, cancel_event):
+                            break
+                        part = getattr(u, "participant", None)
+                        role = "creator" if isinstance(part, ChannelParticipantCreator) else "admin"
+                        title = getattr(part, "rank", "") or ""
+                        joined = _iso(getattr(part, "date", None))
+                        await _store_user(u, role=role, admin_title=title, joined_at=joined)
+                        saved_ids.add(u.id)
+                        admins_count += 1
+                    await _flush_users()
+                except FloodWaitError as fw:
+                    await _flush_users()
+                    flood_waits_in_job += 1
+                    await self._sleep_safe(
+                        aid,
+                        fw.seconds,
+                        on_progress,
+                        progress_current=len(saved_ids),
+                        progress_total=limit,
+                        flood_wait_count=flood_waits_in_job,
+                        cancel_event=cancel_event,
+                    )
+                except (FloodWaitExceededError, AccountSafetyError):
+                    await _flush_users()
+                    raise
+                except Exception as exc:
+                    await _flush_users()
+                    await self.accounts.handle_telethon_error(aid, exc)
+                    logger.debug("Admin scrape skipped for %s: %s", chat_id, exc)
 
             # 2. Full member list (standard or aggressive a-z / 0-9 queries)
             queries = [""]
@@ -1339,49 +1380,66 @@ class TelegramScraper:
                 for q in queries:
                     if len(saved_ids) >= limit or await self._wait_if_paused(pause_event, cancel_event):
                         break
-                    try:
-                        async for u in client.iter_participants(
-                            entity, search=q, limit=max(1, limit - len(saved_ids))
-                        ):
-                            if await self._wait_if_paused(pause_event, cancel_event):
+                    query_attempts = 0
+                    gave_up = False
+                    while True:
+                        try:
+                            async for u in client.iter_participants(
+                                entity, search=q, limit=max(1, limit - len(saved_ids))
+                            ):
+                                if await self._wait_if_paused(pause_event, cancel_event):
+                                    break
+                                if u.id in saved_ids:
+                                    continue
+                                part = getattr(u, "participant", None)
+                                role = "member"
+                                title = ""
+                                if isinstance(part, (ChannelParticipantCreator, ChatParticipantCreator)):
+                                    role = "creator"
+                                    title = getattr(part, "rank", "") or ""
+                                elif isinstance(part, (ChannelParticipantAdmin, ChatParticipantAdmin)):
+                                    role = "admin"
+                                    title = getattr(part, "rank", "") or ""
+                                joined = _iso(getattr(part, "date", None))
+                                await _store_user(u, role=role, admin_title=title, joined_at=joined)
+                                saved_ids.add(u.id)
+                                if is_basic_group and role in ("creator", "admin"):
+                                    admins_count += 1
+                                if len(pending_users) >= 50:
+                                    await _flush_users()
+                                    if on_progress:
+                                        await on_progress(
+                                            len(saved_ids),
+                                            limit,
+                                            f"Harvested {len(saved_ids)} members from {chat['title']} (prefix='{q}')",
+                                        )
+                            break
+                        except FloodWaitError as fw:
+                            await _flush_users()
+                            flood_waits_in_job += 1
+                            query_attempts += 1
+                            await self._sleep_safe(
+                                aid,
+                                fw.seconds,
+                                on_progress,
+                                progress_current=len(saved_ids),
+                                progress_total=limit,
+                                flood_wait_count=flood_waits_in_job,
+                                cancel_event=cancel_event,
+                            )
+                            if cancel_event and cancel_event.is_set():
                                 break
-                            if u.id in saved_ids:
-                                continue
-                            part = getattr(u, "participant", None)
-                            role = "member"
-                            title = ""
-                            if isinstance(part, ChannelParticipantCreator):
-                                role = "creator"
-                                title = getattr(part, "rank", "") or ""
-                            elif isinstance(part, ChannelParticipantAdmin):
-                                role = "admin"
-                                title = getattr(part, "rank", "") or ""
-                            joined = _iso(getattr(part, "date", None))
-                            await _store_user(u, role=role, admin_title=title, joined_at=joined)
-                            saved_ids.add(u.id)
-                            if len(pending_users) >= 50:
-                                await _flush_users()
-                                if on_progress:
-                                    await on_progress(
-                                        len(saved_ids),
-                                        limit,
-                                        f"Harvested {len(saved_ids)} members from {chat['title']} (prefix='{q}')",
-                                    )
-                    except FloodWaitError as fw:
-                        await _flush_users()
-                        flood_waits_in_job += 1
-                        await self._sleep_safe(
-                            aid,
-                            fw.seconds,
-                            on_progress,
-                            progress_current=len(saved_ids),
-                            progress_total=limit,
-                            flood_wait_count=flood_waits_in_job,
-                            cancel_event=cancel_event,
-                        )
-                    except (FloodWaitExceededError, AccountSafetyError):
-                        await _flush_users()
-                        raise
+                            if query_attempts > MAX_MEMBER_QUERY_FLOOD_RETRIES:
+                                gave_up = True
+                                break
+                            # Retry the same query; already-saved ids are skipped via saved_ids.
+                        except (FloodWaitExceededError, AccountSafetyError):
+                            await _flush_users()
+                            raise
+                    if gave_up:
+                        partial = True
+                        logger.warning("Member scrape for %s gave up after repeated FloodWaits; result is partial.", chat_id)
+                        break
                     if q:
                         await asyncio.sleep(
                             random.uniform(self.settings.default_min_delay, self.settings.default_max_delay)
@@ -1431,15 +1489,19 @@ class TelegramScraper:
             await _flush_users()
 
         if on_progress:
-            await on_progress(len(saved_ids), limit, f"Done: {len(saved_ids)} members ({admins_count} admins).")
+            suffix = " (partial: FloodWait retries exhausted)" if partial else ""
+            await on_progress(len(saved_ids), limit, f"Done: {len(saved_ids)} members ({admins_count} admins).{suffix}")
 
-        return {
+        result: dict[str, Any] = {
             "chat_id": chat_id,
             "chat_title": chat["title"],
             "members_saved": len(saved_ids),
             "admins_count": admins_count,
             "fallback_from_messages": fallback_used,
         }
+        if partial:
+            result["partial"] = True
+        return result
 
     async def download_missing_media(
         self,
@@ -1647,7 +1709,11 @@ class TelegramScraper:
                     continue
                 visited_ids.add(src_id)
                 try:
-                    res = await client(GetChannelRecommendationsRequest(channel=input_ch))
+                    try:
+                        res = await client(GetChannelRecommendationsRequest(channel=input_ch))
+                    except FloodWaitError as fw_first:
+                        await self._sleep_safe(aid, fw_first.seconds, on_progress)
+                        res = await client(GetChannelRecommendationsRequest(channel=input_ch))
                     chats_list = getattr(res, "chats", []) or []
                     async with self.db.write_tx():
                         for ch in chats_list:
@@ -1779,56 +1845,80 @@ class TelegramScraper:
         if download_media and story_list:
             story_dir.mkdir(parents=True, exist_ok=True)
 
-        async with self.db.write_tx():
-            for st in story_list:
-                sid = getattr(st, "id", None)
-                if sid is None:
-                    continue
-                caption = getattr(st, "caption", "") or ""
-                media = getattr(st, "media", None)
-                mtype = "photo" if isinstance(media, MessageMediaPhoto) else ("video" if isinstance(media, MessageMediaDocument) else "")
-                local_path = ""
-                if download_media and media is not None:
-                    existing = await self.db.get_story(chat_id, int(sid))
-                    if existing and existing.get("local_path") and Path(existing["local_path"]).exists():
-                        local_path = existing["local_path"]
-                    else:
-                        ext = ".jpg" if mtype == "photo" else ".mp4"
-                        dest = story_dir / f"{sid}{ext}"
-                        part = story_dir / f"{sid}{ext}.part"
-                        try:
-                            dl = await client.download_media(media, file=str(part))
-                            if dl and Path(dl).exists():
-                                os.replace(dl, dest)
-                                local_path = str(dest)
-                                media_dl += 1
-                                await asyncio.sleep(random.uniform(0.3, 0.8))
-                        except (FloodWaitError, FloodWaitExceededError, AccountSafetyError):
-                            part.unlink(missing_ok=True)
-                            raise
-                        except Exception as exc:
-                            part.unlink(missing_ok=True)
-                            await self.accounts.handle_telethon_error(aid, exc)
+        # Phase 1: network I/O (media downloads) happens OUTSIDE the DB write transaction so a FloodWait
+        # neither holds the write lock nor rolls back already-collected stories.
+        story_rows: list[dict[str, Any]] = []
+        abort_exc: Exception | None = None
+        media_blocked = False
+        for st in story_list:
+            sid = getattr(st, "id", None)
+            if sid is None:
+                continue
+            caption = getattr(st, "caption", "") or ""
+            media = getattr(st, "media", None)
+            mtype = "photo" if isinstance(media, MessageMediaPhoto) else ("video" if isinstance(media, MessageMediaDocument) else "")
+            local_path = ""
+            if download_media and media is not None and not media_blocked and abort_exc is None:
+                existing = await self.db.get_story(chat_id, int(sid))
+                if existing and existing.get("local_path") and Path(existing["local_path"]).exists():
+                    local_path = existing["local_path"]
+                else:
+                    ext = ".jpg" if mtype == "photo" else ".mp4"
+                    dest = story_dir / f"{sid}{ext}"
+                    part = story_dir / f"{sid}{ext}.part"
+                    try:
+                        for attempt in (0, 1):
+                            try:
+                                dl = await client.download_media(media, file=str(part))
+                                break
+                            except FloodWaitError as fw:
+                                if attempt == 1:
+                                    raise
+                                await self._sleep_safe(aid, fw.seconds, on_progress)
+                        if dl and Path(dl).exists():
+                            os.replace(dl, dest)
+                            local_path = str(dest)
+                            media_dl += 1
+                            await asyncio.sleep(random.uniform(0.3, 0.8))
+                    except FloodWaitError as fw:
+                        # Still rate-limited after one retry: keep metadata for everything collected so far.
+                        part.unlink(missing_ok=True)
+                        media_blocked = True
+                        logger.warning("Story media download rate-limited again (%ss); archiving metadata only.", fw.seconds)
+                    except (FloodWaitExceededError, AccountSafetyError) as exc:
+                        part.unlink(missing_ok=True)
+                        abort_exc = exc
+                    except Exception as exc:
+                        part.unlink(missing_ok=True)
+                        await self.accounts.handle_telethon_error(aid, exc)
 
-                views_obj = getattr(st, "views", None)
-                views_cnt = int(getattr(views_obj, "views_count", 0) or 0) if views_obj else 0
-                fwds_cnt = int(getattr(views_obj, "forwards_count", 0) or 0) if views_obj else 0
-                await self.db.upsert_story(
-                    {
-                        "chat_id": chat_id,
-                        "story_id": int(sid),
-                        "date": _iso(getattr(st, "date", None)),
-                        "expire_date": _iso(getattr(st, "expire_date", None)),
-                        "caption": caption,
-                        "media_type": mtype,
-                        "local_path": local_path,
-                        "views": views_cnt,
-                        "forwards": fwds_cnt,
-                        "is_pinned": bool(getattr(st, "pinned", False)),
-                    },
-                    commit=False,
-                )
-                saved += 1
+            views_obj = getattr(st, "views", None)
+            views_cnt = int(getattr(views_obj, "views_count", 0) or 0) if views_obj else 0
+            fwds_cnt = int(getattr(views_obj, "forwards_count", 0) or 0) if views_obj else 0
+            story_rows.append(
+                {
+                    "chat_id": chat_id,
+                    "story_id": int(sid),
+                    "date": _iso(getattr(st, "date", None)),
+                    "expire_date": _iso(getattr(st, "expire_date", None)),
+                    "caption": caption,
+                    "media_type": mtype,
+                    "local_path": local_path,
+                    "views": views_cnt,
+                    "forwards": fwds_cnt,
+                    "is_pinned": bool(getattr(st, "pinned", False)),
+                }
+            )
+
+        # Phase 2: one short write transaction for all collected rows.
+        if story_rows:
+            async with self.db.write_tx():
+                for row in story_rows:
+                    await self.db.upsert_story(row, commit=False)
+                    saved += 1
+
+        if abort_exc is not None:
+            raise abort_exc
 
         if on_progress:
             await on_progress(saved, max(saved, 1), f"Archived {saved} stories ({media_dl} media) from {chat['title']}")
@@ -1939,8 +2029,8 @@ class TelegramScraper:
             client, acc = await self.accounts.get_client(aid, require_authorized=True)
             aid = int(acc["id"])
             peer = await self._resolve_input_peer(client, chat_id, chat)
-            input_ch = get_input_channel(peer)
-            stats = await client(GetBroadcastStatsRequest(channel=input_ch, dark=False))
+            # client.get_stats transparently follows StatsMigrateError to the stats DC.
+            stats = await client.get_stats(peer)
             return {
                 "chat_id": chat_id,
                 "native_stats_available": True,
@@ -1953,6 +2043,13 @@ class TelegramScraper:
             }
         except (FloodWaitExceededError, AccountSafetyError):
             raise
+        except FloodWaitError as fw:
+            return {
+                "chat_id": chat_id,
+                "native_stats_available": False,
+                "reason": f"FLOOD_WAIT_{fw.seconds}",
+                "bi_metrics": bi_metrics,
+            }
         except Exception as exc:
             return {
                 "chat_id": chat_id,
@@ -1977,13 +2074,20 @@ class TelegramScraper:
         peer = await self._resolve_input_peer(client, chat_id, chat)
         try:
             res = await client(TranscribeAudioRequest(peer=peer, msg_id=msg_id))
+            # Telegram transcribes asynchronously: while `pending` the text is only a partial result.
+            for _ in range(5):
+                if not getattr(res, "pending", False):
+                    break
+                await asyncio.sleep(2.0)
+                res = await client(TranscribeAudioRequest(peer=peer, msg_id=msg_id))
+            pending = bool(getattr(res, "pending", False))
             text = (getattr(res, "text", "") or "").strip()
-            if text:
+            if text and not pending:
                 await self.db.update_message_enrichment(chat_id, msg_id, transcript_text=text)
             return {
                 "chat_id": chat_id,
                 "msg_id": msg_id,
-                "pending": bool(getattr(res, "pending", False)),
+                "pending": pending,
                 "transcript_text": text,
             }
         except (FloodWaitExceededError, AccountSafetyError):

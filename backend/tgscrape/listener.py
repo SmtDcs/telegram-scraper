@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections import deque
+from collections import OrderedDict, deque
 import json
 import logging
-import re
 import time
 from typing import Any, Callable, Coroutine
 
 import httpx
+import regex
 from telethon import events
 from telethon.errors import (
     AuthKeyDuplicatedError,
@@ -37,6 +37,9 @@ BroadcastCB = Callable[[dict[str, Any]], Coroutine[Any, Any, None]]
 MAX_REGEX_TEXT_LEN = 10_000
 AUTO_FORWARD_MAX_PER_WINDOW = 10
 AUTO_FORWARD_WINDOW_SECONDS = 60.0
+REGEX_EVAL_TIMEOUT_SECONDS = 1.0
+DEDUP_TTL_SECONDS = 600.0
+DEDUP_MAX_ENTRIES = 5000
 
 AUTO_FORWARD_SAFETY_ERRORS = (
     PeerFloodError,
@@ -59,8 +62,8 @@ class RuleEngine:
         if not cleaned:
             return
         try:
-            re.compile(cleaned)
-        except re.error as exc:
+            regex.compile(cleaned)
+        except regex.error as exc:
             raise ValueError(f"Invalid regex pattern: {exc}") from exc
 
     @staticmethod
@@ -111,13 +114,50 @@ class RuleEngine:
         if regex_pattern:
             try:
                 bounded_text = text[:MAX_REGEX_TEXT_LEN]
-                m = re.search(regex_pattern, bounded_text, re.IGNORECASE | re.MULTILINE)
+                # `regex` enforces a real timeout and releases the GIL, so catastrophic
+                # backtracking (ReDoS, e.g. (a+)+$) can't freeze the event loop like stdlib `re`.
+                m = regex.search(
+                    regex_pattern,
+                    bounded_text,
+                    regex.IGNORECASE | regex.MULTILINE,
+                    concurrent=True,
+                    timeout=REGEX_EVAL_TIMEOUT_SECONDS,
+                )
                 if m:
                     return f"regex:{m.group(0)[:80]}"
-            except re.error:
+            except TimeoutError:
+                logger.warning(
+                    "Alert rule '%s' (id=%s) regex timed out after %.1fs; treating as no match.",
+                    rule.get("name"),
+                    rule.get("id"),
+                    REGEX_EVAL_TIMEOUT_SECONDS,
+                )
+            except regex.error:
                 pass
 
         return None
+
+    @staticmethod
+    async def evaluate_async(rule: dict[str, Any], message: dict[str, Any]) -> str | None:
+        """Like evaluate(), but runs user-supplied regexes off the event loop with a hard timeout.
+
+        A timed-out regex (e.g. catastrophic backtracking) is treated as no-match.
+        """
+        if not (rule.get("regex_pattern") or "").strip():
+            return RuleEngine.evaluate(rule, message)
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(RuleEngine.evaluate, rule, message),
+                timeout=REGEX_EVAL_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Alert rule '%s' (id=%s) regex timed out after %.1fs; treating as no match.",
+                rule.get("name"),
+                rule.get("id"),
+                REGEX_EVAL_TIMEOUT_SECONDS,
+            )
+            return None
 
 
 class WebhookDispatcher:
@@ -233,6 +273,8 @@ class LiveMonitor:
         self._attached_accounts: set[int] = set()
         self._handlers: dict[int, list[Any]] = {}
         self._forward_buckets: dict[int, deque[float]] = {}
+        # (chat_id, msg_id, account_scope, edit_ts) -> monotonic time; dedups events seen by several accounts.
+        self._seen_messages: OrderedDict[tuple[int, int, int, float], float] = OrderedDict()
         self.accounts.register_disconnect_hook(self.detach_account)
 
     async def _emit(self, payload: dict[str, Any]) -> None:
@@ -257,6 +299,21 @@ class LiveMonitor:
         self._forward_buckets.pop(aid, None)
         if self.active and not self._attached_accounts:
             self.active = False
+
+    def _claim_message(self, key: tuple[int, int, int, float]) -> bool:
+        """Return True if this (chat, msg, edit) event is new; False if another account already handled it."""
+        now = time.monotonic()
+        seen = self._seen_messages
+        while seen:
+            oldest_key, ts = next(iter(seen.items()))
+            if now - ts > DEDUP_TTL_SECONDS or len(seen) >= DEDUP_MAX_ENTRIES:
+                seen.pop(oldest_key)
+            else:
+                break
+        if key in seen:
+            return False
+        seen[key] = now
+        return True
 
     def _consume_forward_token(self, account_id: int) -> bool:
         """Per-account sliding-window rate limiter (max 10 auto-forwards per 60s)."""
@@ -358,9 +415,20 @@ class LiveMonitor:
         self._handlers[account_id] = pairs
 
     async def _handle_incoming(self, client: Any, account_id: int, msg: Any, is_edit: bool) -> None:
+        dedup_key: tuple[int, int, int, float] | None = None
         try:
             chat_id = msg.chat_id
             if chat_id is None:
+                return
+            # Several attached accounts in the same chat all receive the same event: process it once.
+            # Claimed synchronously (before any await) so concurrent handlers can't both pass.
+            edit_dt = getattr(msg, "edit_date", None)
+            edit_ts = edit_dt.timestamp() if edit_dt else 0.0
+            # Message ids are shared across accounts only in channels/supergroups (-100...);
+            # in DMs and basic groups they are per-account, so scope the key by account there.
+            shared_ids = str(int(chat_id)).startswith("-100")
+            dedup_key = (int(chat_id), int(msg.id), 0 if shared_ids else int(account_id), edit_ts)
+            if not self._claim_message(dedup_key):
                 return
             chat = await self.db.get_chat(int(chat_id))
             if not self.listen_all_chats:
@@ -410,6 +478,9 @@ class LiveMonitor:
                 is_edit=is_edit,
             )
         except Exception as exc:
+            if dedup_key is not None:
+                # Let another account retry this event.
+                self._seen_messages.pop(dedup_key, None)
             logger.exception("LiveMonitor error handling message: %s", exc)
 
     async def evaluate_rules_for_message(
@@ -430,7 +501,7 @@ class LiveMonitor:
         self.dispatcher.allow_private_webhooks = self.settings.allow_private_webhooks
 
         for rule in rules:
-            matched = RuleEngine.evaluate(rule, message)
+            matched = await RuleEngine.evaluate_async(rule, message)
             if not matched:
                 continue
 
