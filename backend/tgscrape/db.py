@@ -487,9 +487,18 @@ class Database:
             if col_name not in msg_cols:
                 await self.conn.execute(f"ALTER TABLE messages ADD COLUMN {col_name} {col_def}")
 
-        # Refresh FTS triggers so existing DBs index ocr_text & transcript_text seamlessly
+        # Refresh FTS triggers so existing DBs index ocr_text & transcript_text seamlessly.
+        # Skip when already current: several connections (dashboard + parallel MCP calls) open at
+        # once, and an unguarded DROP/CREATE pair races into "trigger already exists".
+        async with self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name IN ('trg_messages_ai', 'trg_messages_au')"
+        ) as cur:
+            trigger_sql = [str(r["sql"] or "") for r in await cur.fetchall()]
+        if len(trigger_sql) == 2 and all("transcript_text" in t for t in trigger_sql):
+            return
         await self.conn.executescript(
             """
+            BEGIN IMMEDIATE;
             DROP TRIGGER IF EXISTS trg_messages_ai;
             DROP TRIGGER IF EXISTS trg_messages_au;
             CREATE TRIGGER trg_messages_ai AFTER INSERT ON messages BEGIN
@@ -515,6 +524,7 @@ class Database:
                     new.msg_id
                 );
             END;
+            COMMIT;
             """
         )
 

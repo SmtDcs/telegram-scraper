@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Bot, Languages, Mic, ScanText, Sparkles, Tags } from "lucide-react";
+import { Bot, Languages, Mic, ScanText, Sparkles, Tags } from "lucide-react";
 import { AiReportItem, apiFetch, ChatItem, formatDate } from "../api";
 import { Lang, t } from "../i18n";
-import { GeminiKeySetup } from "../components/CredentialSetup";
+import { AiKeySetup, AiStatus } from "../components/CredentialSetup";
 
 interface Props {
   notify: (msg: string, tone?: "ok" | "err") => void;
@@ -181,11 +181,7 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
   const [chats, setChats] = useState<ChatItem[]>([]);
   const [reports, setReports] = useState<AiReportItem[]>([]);
   const [selectedReport, setSelectedReport] = useState<AiReportItem | null>(null);
-  const [aiSettings, setAiSettings] = useState<{
-    ai_provider: string;
-    gemini_api_key_set: boolean;
-    openai_api_key_set: boolean;
-  } | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [chatId, setChatId] = useState("");
@@ -242,14 +238,14 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
   };
 
   const load = async () => {
-    const [c, r, s] = await Promise.all([
+    const [c, r, st] = await Promise.all([
       apiFetch<ChatItem[]>("/api/chats"),
       apiFetch<AiReportItem[]>("/api/ai/reports"),
-      apiFetch<any>("/api/settings").catch(() => null),
+      apiFetch<AiStatus>("/api/setup/ai").catch(() => null),
     ]);
     setChats(c);
     setReports(r);
-    if (s) setAiSettings(s);
+    if (st) setAiStatus(st);
     if (!selectedReport && r.length > 0) setSelectedReport(r[0]);
   };
 
@@ -257,11 +253,7 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
     load().catch(() => {});
   }, []);
 
-  const effectiveProvider = provider || aiSettings?.ai_provider || "gemini";
-  const missingKeyForProvider =
-    aiSettings !== null &&
-    ((effectiveProvider === "gemini" && !aiSettings.gemini_api_key_set) ||
-      (effectiveProvider === "openai" && !aiSettings.openai_api_key_set));
+  const noCloudKey = aiStatus !== null && !Object.values(aiStatus.providers).some(Boolean);
 
   const runDigest = async () => {
     setBusy(true);
@@ -348,30 +340,18 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
 
   return (
     <div className="space-y-10">
-      {missingKeyForProvider && effectiveProvider === "gemini" && (
+      {noCloudKey && (
         <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 max-w-3xl">
-          <h3 className="text-lg font-semibold text-white">{t(lang, "Gemini anahtarını ekle", "Add your Gemini key")}</h3>
-          <p className="mt-1 mb-4 text-sm text-slate-400">
+          <h3 className="text-lg font-semibold text-white">{t(lang, "Ücretsiz bir AI anahtarı ekle", "Add a free AI key")}</h3>
+          <p className="mt-1 mb-5 text-sm text-slate-400">
             {t(
               lang,
-              "Özet, etiketleme, çeviri ve görsel/ses okuma için gerekir. Ücretsiz alınır, bir dakika sürer. Anahtar istemeyen yerel Ollama'yı da aşağıdan seçebilirsin.",
-              "Needed for digests, labelling, translation and reading images or audio. It's free and takes a minute. You can also pick local Ollama below, which needs no key."
+              "Claude, Cursor ya da Command Code kullanıyorsan buna da gerek yok: bu işleri MCP üzerinden kendi yapay zekân yapar.",
+              "If you use Claude, Cursor or Command Code you can skip this: your own AI does the work through MCP."
             )}
           </p>
-          <GeminiKeySetup lang={lang} configured={false} onSaved={() => load().catch(() => {})} />
+          <AiKeySetup lang={lang} onSaved={(st) => setAiStatus(st)} notify={notify} />
         </section>
-      )}
-      {missingKeyForProvider && effectiveProvider === "openai" && (
-        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300 flex items-start gap-2.5">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <div>
-            {t(
-              lang,
-              "OpenAI uyumlu servis için anahtar yok. Ayarlar sayfasından ekle ya da anahtarsız çalışan yerel Ollama'yı seç.",
-              "No key for the OpenAI-compatible service. Add one in Settings, or pick local Ollama, which needs no key."
-            )}
-          </div>
-        </div>
       )}
 
       {/* Tool: mode + scope */}
@@ -415,11 +395,15 @@ export default function AiPage({ notify, lang = "tr" }: Props) {
               className={`${field} max-w-full`}
             >
               <option value="">
-                {t(lang, "Varsayılan sağlayıcı", "Default provider")} ({aiSettings?.ai_provider || "gemini"})
+                {t(lang, "Otomatik: hazır olan ilk servis", "Automatic: first ready service")}
               </option>
-              <option value="gemini">Google Gemini</option>
-              <option value="openai">{t(lang, "OpenAI veya uyumlu API", "OpenAI or compatible API")}</option>
-              <option value="ollama">{t(lang, "Ollama (yerel, ücretsiz)", "Ollama (local, free)")}</option>
+              {(["gemini", "groq", "openrouter", "cloudflare", "openai", "ollama"] as const)
+                .filter((id) => aiStatus?.providers?.[id])
+                .map((id) => (
+                  <option key={id} value={id}>
+                    {{ gemini: "Google Gemini", groq: "Groq", openrouter: "OpenRouter", cloudflare: "Cloudflare Workers AI", openai: "OpenAI", ollama: t(lang, "Ollama (yerel)", "Ollama (local)") }[id]}
+                  </option>
+                ))}
             </select>
           </div>
         </div>

@@ -1527,7 +1527,8 @@ async def test_v2_stories_hybrid_search_and_bi_metrics(tmp_path: Path):
 async def test_v2_ai_engine_mocked_enrichment(tmp_path: Path, monkeypatch):
     from tgscrape.ai_engine import AIEngine
 
-    cfg = Settings(DATA_DIR=tmp_path, GEMINI_API_KEY="test_dummy_key_0000")
+    # Exercise the Gemini path even when the offline pack is installed on this machine.
+    cfg = Settings(DATA_DIR=tmp_path, GEMINI_API_KEY="test_dummy_key_0000", PREFER_LOCAL_AI=False)
     db = Database(cfg.db_path)
     await db.connect()
     try:

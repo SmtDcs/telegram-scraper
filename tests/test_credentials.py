@@ -115,5 +115,5 @@ def test_gemini_key_paste_saves_and_selects_gemini(tmp_path: Path, monkeypatch: 
         assert r.status_code == 200 and r.json()["verified"] is True
         assert key not in r.text
         s = client.get("/api/settings").json()
-        assert s["gemini_api_key_set"] is True and s["ai_provider"] == "gemini"
+        assert s["gemini_api_key_set"] is True and s["ai_provider"] in ("auto", "gemini")  # .env may pin a provider
         assert client.get("/api/setup/info").json()["gemini_key_set"] is True

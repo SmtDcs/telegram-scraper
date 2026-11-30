@@ -18,13 +18,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .accounts import AccountManager
-from .ai_engine import AIEngine
+from .ai_engine import RETIRED_GEMINI_MODELS, AIEngine
 from .config import SAFETY_PRESETS, Settings, settings as default_settings
+from . import local_ai
 from .credentials import (
     CredentialError,
     CredentialUnreachable,
+    parse_ai_key,
     parse_gemini_key,
     parse_telegram_app,
+    verify_ai_key,
     verify_gemini_key,
     verify_telegram_app,
 )
@@ -86,6 +89,17 @@ class ConnectionHub:
 
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
+
+# Settings rows that hold each provider's credentials (removed together on "remove key").
+_AI_KEY_SETTINGS: dict[str, tuple[str, ...]] = {
+    "gemini": ("gemini_api_key",),
+    "groq": ("groq_api_key",),
+    "openrouter": ("openrouter_api_key",),
+    "cloudflare": ("cloudflare_account_id", "cloudflare_api_token"),
+    "openai": ("openai_api_key",),
+}
+_RETIRED_DEFAULT_MODELS = RETIRED_GEMINI_MODELS
+_SECRET_SETTINGS = ("gemini_api_key", "openai_api_key", "groq_api_key", "openrouter_api_key", "cloudflare_api_token", "webhook_secret")
 
 
 def _hostname_of(host_header: str | None) -> str:
@@ -408,6 +422,12 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await db.connect()
+        rt_boot = await db.get_all_settings()
+        # Older builds saved their built-in default model; drop it so the current default applies.
+        if rt_boot.get("gemini_model") in _RETIRED_DEFAULT_MODELS:
+            await db.delete_setting("gemini_model")
+        if cfg.gemini_model in _RETIRED_DEFAULT_MODELS:  # e.g. still set in an old .env
+            cfg.gemini_model = Settings.model_fields["gemini_model"].default
         cfg.apply_runtime_settings(await db.get_all_settings())
         await jobs.start_scheduler()
         _app.state.connect_task = None
@@ -539,9 +559,73 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
         cfg.tg_api_id, cfg.tg_api_hash = default_settings.tg_api_id, default_settings.tg_api_hash
         return {"ok": True, "configured": cfg.telegram_app() is not None}
 
+    async def _ai_status() -> dict[str, Any]:
+        rt = await db.get_all_settings()
+        ai_cfg = await ai_engine._effective_config()
+        ready = set(AIEngine.configured_providers(ai_cfg))
+        return {
+            "mode": rt.get("ai_provider") or cfg.ai_provider,
+            "providers": {p: p in ready for p in AIEngine.AUTO_ORDER},
+            "local": local_ai.status(),
+            "prefer_local": bool(ai_cfg.get("prefer_local_ai")),
+        }
+
+    async def _store_ai_key(item, verify: bool) -> dict[str, Any]:
+        verified = False
+        warning = ""
+        if verify:
+            try:
+                await verify_ai_key(item)
+                verified = True
+            except CredentialError as exc:
+                raise HTTPException(status_code=400, detail={"code": exc.code, "message": str(exc)}) from exc
+            except CredentialUnreachable as exc:
+                warning = str(exc)
+        updates: dict[str, Any] = {}
+        if item.provider == "cloudflare":
+            updates = {"cloudflare_account_id": item.account_id, "cloudflare_api_token": item.key}
+        else:
+            updates = {_AI_KEY_SETTINGS[item.provider][0]: item.key}
+            if item.provider == "openai":
+                # A pasted sk- key is an OpenAI key: point the OpenAI slot back at OpenAI itself.
+                updates["openai_base_url"] = default_settings.openai_base_url
+        await db.set_settings(updates)
+        cfg.apply_runtime_settings(await db.get_all_settings())
+        return {
+            "ok": True,
+            "provider": item.provider,
+            "masked": mask_secret(item.key),
+            "verified": verified,
+            "warning": warning,
+            "ai": await _ai_status(),
+        }
+
+    @app.post("/api/setup/ai-key")
+    async def setup_ai_key(req: PastedCredentialReq):
+        """One paste box for any supported AI key: detect the service, test the key, save it."""
+        try:
+            item = parse_ai_key(req.text)
+        except CredentialError as exc:
+            raise HTTPException(status_code=400, detail={"code": exc.code, "message": str(exc)}) from exc
+        return await _store_ai_key(item, req.verify)
+
+    @app.delete("/api/setup/ai-key/{provider}")
+    async def clear_ai_key(provider: str):
+        keys = _AI_KEY_SETTINGS.get(provider)
+        if not keys:
+            raise HTTPException(status_code=404, detail=f"Unknown provider '{provider}'")
+        for key in keys:
+            await db.delete_setting(key)
+            setattr(cfg, key, getattr(default_settings, key))
+        return {"ok": True, "ai": await _ai_status()}
+
+    @app.get("/api/setup/ai")
+    async def setup_ai():
+        return await _ai_status()
+
     @app.post("/api/setup/gemini-key")
     async def setup_gemini_key(req: PastedCredentialReq):
-        """One paste box for the Gemini key: extract it, test it with one free call, save it."""
+        """Kept for older clients: same as /api/setup/ai-key but only accepts a Gemini key."""
         try:
             key = parse_gemini_key(req.text)
         except CredentialError as exc:
@@ -556,11 +640,7 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
                 raise HTTPException(status_code=400, detail={"code": exc.code, "message": str(exc)}) from exc
             except CredentialUnreachable as exc:
                 warning = str(exc)
-        updates: dict[str, Any] = {"gemini_api_key": key}
-        rt = await db.get_all_settings()
-        if not (rt.get("openai_api_key") or cfg.openai_api_key):
-            updates["ai_provider"] = "gemini"
-        await db.set_settings(updates)
+        await db.set_settings({"gemini_api_key": key})
         cfg.apply_runtime_settings(await db.get_all_settings())
         return {"ok": True, "masked": mask_secret(key), "verified": verified, "warning": warning}
 
@@ -569,12 +649,8 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
         project_root = str(Path(__file__).resolve().parents[2])
         stats = await db.get_overview_stats()
         rt = await db.get_all_settings()
-        has_ai_key = bool(
-            rt.get("gemini_api_key")
-            or cfg.gemini_api_key
-            or rt.get("openai_api_key")
-            or cfg.openai_api_key
-        )
+        ai_status = await _ai_status()
+        has_ai_key = any(ai_status["providers"].values())
         tg_app = cfg.telegram_app()
         return {
             "project_root": project_root,
@@ -584,6 +660,7 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
                 "source": ("saved" if rt.get("tg_api_id") else "env") if tg_app else None,
             },
             "gemini_key_set": bool(rt.get("gemini_api_key") or cfg.gemini_api_key),
+            "ai": ai_status,
             "checklist": {
                 "has_chats": int(stats.get("chats_count") or 0) > 0,
                 "has_messages": int(stats.get("messages_count") or 0) > 0,
@@ -1465,6 +1542,15 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
             "openai_api_key_masked": mask_secret(eff_openai_key),
             "ollama_base_url": rt.get("ollama_base_url") or cfg.ollama_base_url,
             "ollama_model": rt.get("ollama_model") or cfg.ollama_model,
+            "groq_model": rt.get("groq_model") or cfg.groq_model,
+            "groq_api_key_set": bool(rt.get("groq_api_key") or cfg.groq_api_key),
+            "openrouter_model": rt.get("openrouter_model") or cfg.openrouter_model,
+            "openrouter_api_key_set": bool(rt.get("openrouter_api_key") or cfg.openrouter_api_key),
+            "cloudflare_model": rt.get("cloudflare_model") or cfg.cloudflare_model,
+            "cloudflare_api_token_set": bool(rt.get("cloudflare_api_token") or cfg.cloudflare_api_token),
+            "prefer_local_ai": cfg.prefer_local_ai,
+            "local_whisper_model": rt.get("local_whisper_model") or cfg.local_whisper_model,
+            "local_ai": local_ai.status(),
             "safety_preset": rt.get("safety_preset") or cfg.safety_preset,
             "default_min_delay": _rt_float("default_min_delay", cfg.default_min_delay),
             "default_max_delay": _rt_float("default_max_delay", cfg.default_max_delay),
@@ -1491,6 +1577,15 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
             "openai_model",
             "ollama_base_url",
             "ollama_model",
+            "groq_api_key",
+            "groq_model",
+            "openrouter_api_key",
+            "openrouter_model",
+            "cloudflare_account_id",
+            "cloudflare_api_token",
+            "cloudflare_model",
+            "prefer_local_ai",
+            "local_whisper_model",
             "safety_preset",
             "default_min_delay",
             "default_max_delay",
@@ -1502,7 +1597,7 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
         clean = {k: v for k, v in raw_updates.items() if k in allowed_keys and v is not None}
 
         # Avoid overwriting secrets with empty strings unless explicitly cleared via clear_* flags
-        for sk in ("gemini_api_key", "openai_api_key", "webhook_secret"):
+        for sk in _SECRET_SETTINGS:
             if sk in clean and str(clean[sk]).strip() == "":
                 clean.pop(sk, None)
 
@@ -1584,6 +1679,13 @@ def create_app(custom_settings: Settings | None = None, auto_connect: bool = Tru
         if "allow_private_webhooks" in clean:
             apw = _parse_bool_flag(clean["allow_private_webhooks"])
             clean["allow_private_webhooks"] = "true" if apw else "false"
+        if "prefer_local_ai" in clean:
+            clean["prefer_local_ai"] = "true" if _parse_bool_flag(clean["prefer_local_ai"]) else "false"
+        if "ai_provider" in clean:
+            prov = str(clean["ai_provider"]).strip().lower()
+            if prov not in ("auto", *AIEngine.AUTO_ORDER):
+                raise HTTPException(status_code=400, detail=f"Invalid ai_provider '{prov}'")
+            clean["ai_provider"] = prov
 
         # Validate URL syntax for base URLs if provided
         for url_key in ("openai_base_url", "ollama_base_url"):

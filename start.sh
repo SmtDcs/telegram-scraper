@@ -15,7 +15,12 @@ fi
 
 if [ ! -d ".venv" ]; then
   echo "Ilk kurulum yapiliyor (installing dependencies)..."
-  uv sync --python 3.12
+  if [ "${TELEHARVEST_LIGHT:-0}" = "1" ]; then
+    uv sync --python 3.12
+  else
+    # Offline AI pack: voice transcription, semantic search and photo OCR with no API key.
+    uv sync --python 3.12 --extra local
+  fi
 fi
 
 echo "TeleHarvest baslatiliyor -> http://127.0.0.1:8765"

@@ -58,14 +58,26 @@ class Settings(BaseSettings):
     flood_wait_max_sleep: int = Field(default=300, alias="FLOOD_WAIT_MAX_SLEEP")
 
     # AI defaults
-    ai_provider: str = Field(default="gemini", alias="AI_PROVIDER")
+    # "auto" tries every configured provider in order and moves on when one is rate-limited.
+    ai_provider: str = Field(default="auto", alias="AI_PROVIDER")
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
-    gemini_model: str = Field(default="gemini-4-hydrogen", alias="GEMINI_MODEL")
+    gemini_model: str = Field(default="gemini-flash-lite-latest", alias="GEMINI_MODEL")
     openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
     openai_base_url: str = Field(default="https://api.openai.com/v1", alias="OPENAI_BASE_URL")
     openai_model: str = Field(default="gpt-4o-mini", alias="OPENAI_MODEL")
     ollama_base_url: str = Field(default="http://127.0.0.1:11434", alias="OLLAMA_BASE_URL")
     ollama_model: str = Field(default="llama3.2", alias="OLLAMA_MODEL")
+    # Free OpenAI-compatible providers (no card needed for their free tiers)
+    groq_api_key: str = Field(default="", alias="GROQ_API_KEY")
+    groq_model: str = Field(default="openai/gpt-oss-120b", alias="GROQ_MODEL")
+    openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")
+    openrouter_model: str = Field(default="openrouter/free", alias="OPENROUTER_MODEL")
+    cloudflare_account_id: str = Field(default="", alias="CLOUDFLARE_ACCOUNT_ID")
+    cloudflare_api_token: str = Field(default="", alias="CLOUDFLARE_API_TOKEN")
+    cloudflare_model: str = Field(default="@cf/openai/gpt-oss-20b", alias="CLOUDFLARE_MODEL")
+    # Local (offline, unlimited) engines from `pip install tgscrape[local]`: used first when installed.
+    prefer_local_ai: bool = Field(default=True, alias="PREFER_LOCAL_AI")
+    local_whisper_model: str = Field(default="small", alias="LOCAL_WHISPER_MODEL")
 
     # Webhook optional signing secret
     webhook_secret: str = Field(default="", alias="WEBHOOK_SECRET")
@@ -120,6 +132,8 @@ class Settings(BaseSettings):
 
         if "allow_private_webhooks" in rt and str(rt["allow_private_webhooks"]).strip() != "":
             self.allow_private_webhooks = _parse_bool(rt["allow_private_webhooks"])
+        if "prefer_local_ai" in rt and str(rt["prefer_local_ai"]).strip() != "":
+            self.prefer_local_ai = _parse_bool(rt["prefer_local_ai"])
 
         str_fields = (
             "ai_provider",
@@ -130,6 +144,14 @@ class Settings(BaseSettings):
             "openai_model",
             "ollama_base_url",
             "ollama_model",
+            "groq_api_key",
+            "groq_model",
+            "openrouter_api_key",
+            "openrouter_model",
+            "cloudflare_account_id",
+            "cloudflare_api_token",
+            "cloudflare_model",
+            "local_whisper_model",
             "webhook_secret",
             "cors_origins",
             "api_token",

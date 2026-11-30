@@ -9,7 +9,7 @@ if errorlevel 1 (
 )
 
 if not exist ".env" if exist ".env.example" copy ".env.example" ".env" >nul
-if not exist ".venv" uv sync --python 3.12
+if not exist ".venv" uv sync --python 3.12 --extra local
 
 echo Starting TeleHarvest at http://127.0.0.1:8765 ...
 uv run tgscrape start %*

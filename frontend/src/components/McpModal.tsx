@@ -60,8 +60,8 @@ export default function McpModal({ open, onClose, lang, notify }: Props) {
               <p className="mt-1 text-sm text-slate-400">
                 {t(
                   lang,
-                  "Aşağıdakini kopyalayıp Claude Code, Cursor, Codex veya Antigravity'ye yapıştır. Ajanın 18 aracı kullanarak Telegram kanallarını arşivleyebilir.",
-                  "Copy the snippet below into Claude Code, Cursor, Codex or Antigravity. Your agent can then archive Telegram channels using 18 tools."
+                  "Aşağıdakini kopyalayıp Claude Code, Cursor, Codex veya Antigravity'ye yapıştır. Ajanın 25 aracı kullanarak Telegram kanallarını arşivleyebilir; AI işlerini de anahtar olmadan kendisi yapabilir.",
+                  "Copy the snippet below into Claude Code, Cursor, Codex or Antigravity. Your agent can then archive Telegram channels using 25 tools, and do the AI work itself with no key."
                 )}
               </p>
             </div>

@@ -1,10 +1,10 @@
 # TeleHarvest v2.0 — AI-Agent-Ready Telegram Scraper & Intelligence Suite
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![MCP Ready](https://img.shields.io/badge/MCP-18%20Tools%20Built--In-10B981)](https://modelcontextprotocol.io/)
+[![MCP Ready](https://img.shields.io/badge/MCP-25%20Tools%20Built--In-10B981)](https://modelcontextprotocol.io/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**TeleHarvest v2.0** is a complete, security-hardened Telegram scraping, multimodal indexing (OCR + Voice Transcription), hybrid semantic search, channel network discovery, BI analytics, and export suite — built to be effortless for **both non-technical humans (1-Click Launch + Guided Simple/Pro TR/EN Web Dashboard)** and **AI Agents (18-Tool Native MCP Server + `SKILL.md` + `--json` CLI)**.
+**TeleHarvest v2.0** is a complete, security-hardened Telegram scraping, multimodal indexing (OCR + Voice Transcription), hybrid semantic search, channel network discovery, BI analytics, and export suite — built to be effortless for **both non-technical humans (1-Click Launch + Guided Simple/Pro TR/EN Web Dashboard)** and **AI Agents (25-Tool Native MCP Server + `SKILL.md` + `--json` CLI)**.
 
 > Launch in 1 click (`./start.sh` on macOS/Linux, `start.bat` on Windows, or `uv run tgscrape start`) — or connect your AI agent and say: *"Inspect and scrape `@durov`, discover similar channels, and export BI metrics + Gephi graph."*
 
@@ -48,7 +48,7 @@ The dashboard includes:
 
 ## Quick Start for AI Agents (Zero Friction)
 
-### Option 1: Built-In MCP Server (`tgscrape mcp` — 18 Tools)
+### Option 1: Built-In MCP Server (`tgscrape mcp` — 25 Tools)
 ```bash
 git clone https://github.com/SmtDcs/telegram-scraper.git telegram-scraper
 cd telegram-scraper
@@ -84,8 +84,8 @@ claude mcp add teleharvest -- uv --directory /ABSOLUTE/PATH/TO/telegram-scraper 
 }
 ```
 
-Your AI agent immediately gets **18 native Telegram tools**:
-`inspect_telegram_target`, `scrape_public_channel`, `list_accounts`, `list_dialogs`, `list_chats`, `scrape_chat`, `scrape_members`, `search_messages`, `get_message_thread`, `get_analytics`, `export_dataset`, `get_overview_stats`, `discover_similar_channels`, `global_telegram_search`, `scrape_stories`, `list_stories`, `get_channel_bi_metrics`, `semantic_search_messages`.
+Your AI agent immediately gets **25 native Telegram tools**:
+`inspect_telegram_target`, `scrape_public_channel`, `list_accounts`, `list_dialogs`, `list_chats`, `scrape_chat`, `scrape_members`, `search_messages`, `get_message_thread`, `get_analytics`, `export_dataset`, `get_overview_stats`, `discover_similar_channels`, `global_telegram_search`, `scrape_stories`, `list_stories`, `get_channel_bi_metrics`, `semantic_search_messages`, plus agent-mode AI tools that need no key: `get_ai_setup`, `get_messages_for_ai`, `save_message_labels`, `save_translations`, `get_photos_for_ocr`, `save_ocr_texts`, `enrich_media`.
 
 ### Option 2: Agent Skill + `--json` CLI (No MCP Needed)
 The repository includes [`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), and a portable Agent Skill at [`.agents/skills/teleharvest/SKILL.md`](.agents/skills/teleharvest/SKILL.md).
@@ -165,16 +165,28 @@ uv run tgscrape serve --host 127.0.0.1 --port 8765
 
 ---
 
-## Adding your Telegram and Gemini keys
+## Adding your Telegram key and free AI
 
-You don't need to edit `.env` for either key; both have a single paste box in the dashboard.
+You never need to edit `.env`; every key has a paste box in the dashboard.
 
 - **Telegram app (needed only for groups, private channels and members):** open *Telegram accounts*, press *Add account*, then open [my.telegram.org/apps](https://my.telegram.org/apps), select everything on the page and paste it. `api_id` and `api_hash` are extracted, checked with Telegram (no SMS is sent) and saved once. Every later account only needs a phone number or QR scan. The CLI does the same: `tgscrape auth add` asks you to paste the page the first time.
-- **Gemini key (summaries, labelling, translation, OCR, transcription):** open *AI tools*, follow the link to [Google AI Studio](https://aistudio.google.com/apikey), create a key and paste it. It is checked with one free call and saved.
 
-`TG_API_ID` / `TG_API_HASH` and `GEMINI_API_KEY` in `.env` still work as defaults.
+### AI without paying
 
----
+TeleHarvest uses the cheapest thing that works, in this order:
+
+1. **On your computer, no key, no quota.** `./start.sh` installs the offline pack on first run (or run `uv sync --extra local`): voice transcription with faster-whisper, multilingual semantic search with fastembed and photo OCR with RapidOCR. Models download once into `data/models`. Set `TELEHARVEST_LIGHT=1` to skip it.
+2. **Your own AI agent.** Connected through MCP (Claude Code, Cursor, Command Code...), your agent can label, translate, summarise and read photos itself: `get_messages_for_ai` → `save_message_labels` / `save_translations`, and `get_photos_for_ocr` → `save_ocr_texts`. No key on the TeleHarvest side.
+3. **Free cloud keys** for digests, labels, translation and Q&A in the dashboard. Open *AI tools* and paste any of these into the single box; the service is detected from the key and checked before saving:
+
+| Service | Free tier (checked November 2026) | Key looks like |
+|---|---|---|
+| [Google Gemini](https://aistudio.google.com/apikey) | free, no card; prompts may be used to improve Google products | `AIza…` or `AQ.…` |
+| [Groq](https://console.groq.com/keys) | free plan, very fast; also Whisper transcription | `gsk_…` |
+| [OpenRouter](https://openrouter.ai/settings/keys) | `:free` models, 20/min and 50/day (1,000/day after a one-time $10 top-up) | `sk-or-…` |
+| [Cloudflare Workers AI](https://dash.cloudflare.com/profile/api-tokens) | 10,000 neurons a day | account ID + API token |
+
+Add more than one and `AI_PROVIDER=auto` (the default) moves to the next service when one hits its limit. Free-tier limits change often; check the provider's page.
 
 ## Environment Variables (`.env.example`)
 
@@ -188,8 +200,12 @@ You don't need to edit `.env` for either key; both have a single paste box in th
 | `FLOOD_WAIT_MAX_SLEEP` | `300` | Above this duration (sec), jobs pause safely instead of waiting |
 | `MAX_MEDIA_SIZE_MB` | `50` | Maximum media download size per file |
 | `ALLOW_PRIVATE_WEBHOOKS` | `false` | Set `true` only to allow local/private network webhooks (e.g. local n8n) |
-| `AI_PROVIDER` | `gemini` | `gemini`, `openai`, or `ollama` |
-| `GEMINI_API_KEY` / `GEMINI_MODEL` | `gemini-4-hydrogen` | Google Gemini Interactions API config |
+| `AI_PROVIDER` | `auto` | `auto` (try every configured service in order), or put one first: `gemini`, `groq`, `openrouter`, `cloudflare`, `openai`, `ollama` |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | `gemini-flash-lite-latest` | Google Gemini (the alias follows Google's current Flash-Lite) |
+| `GROQ_API_KEY` / `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq free plan |
+| `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | `openrouter/free` | OpenRouter free models |
+| `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_MODEL` | `@cf/openai/gpt-oss-20b` | Cloudflare Workers AI |
+| `PREFER_LOCAL_AI` / `LOCAL_WHISPER_MODEL` | `true` / `small` | Use the offline pack first; whisper size `base`, `small`, `medium`, `large-v3-turbo` |
 
 ---
 

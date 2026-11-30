@@ -14,11 +14,23 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, Field
 
+from . import local_ai
 from .config import Settings
 from .db import Database
 from .security import validate_outbound_url, wrap_untrusted_messages
 
 logger = logging.getLogger("tgscrape.ai")
+
+DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"  # alias: survives Google's model retirements
+# Former built-in defaults: one never existed, the other is redirected by Google from 2026-12-01.
+RETIRED_GEMINI_MODELS = frozenset({"gemini-4-hydrogen", "gemini-2.5-flash"})
+
+
+def _gemini_client(api_key: str):
+    """Gemini client pinned to v1beta: `system_instruction` is rejected on v1."""
+    from google import genai  # type: ignore
+
+    return genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
 
 
 class ClassifiedItem(BaseModel):
@@ -50,24 +62,57 @@ class AIEngine:
 
     MAX_CONTEXT_CHARS = 120_000
 
+    # Order used by ai_provider="auto": free cloud tiers first, then paid/custom, then local Ollama.
+    AUTO_ORDER = ("gemini", "groq", "openrouter", "cloudflare", "openai", "ollama")
+    _OPENAI_COMPAT = {
+        "groq": "https://api.groq.com/openai/v1",
+        "openrouter": "https://openrouter.ai/api/v1",
+    }
+    COOLDOWN_SECONDS = 60.0
+
     def __init__(self, db: Database, settings: Settings):
         self.db = db
         self.settings = settings
+        self._cooldown_until: dict[str, float] = {}
 
     async def _effective_config(self, provider: str | None = None, model: str | None = None) -> dict[str, str]:
         rt = await self.db.get_all_settings()
-        prov = (provider or rt.get("ai_provider") or self.settings.ai_provider or "gemini").lower()
-        cfg = {
-            "provider": prov,
-            "gemini_api_key": rt.get("gemini_api_key") or self.settings.gemini_api_key,
-            "gemini_model": model if prov == "gemini" and model else (rt.get("gemini_model") or self.settings.gemini_model),
-            "openai_api_key": rt.get("openai_api_key") or self.settings.openai_api_key,
-            "openai_base_url": rt.get("openai_base_url") or self.settings.openai_base_url,
-            "openai_model": model if prov == "openai" and model else (rt.get("openai_model") or self.settings.openai_model),
-            "ollama_base_url": rt.get("ollama_base_url") or self.settings.ollama_base_url,
-            "ollama_model": model if prov == "ollama" and model else (rt.get("ollama_model") or self.settings.ollama_model),
-        }
+        s = self.settings
+        prov = (provider or rt.get("ai_provider") or s.ai_provider or "auto").lower()
+
+        def pick(key: str) -> str:
+            return str(rt.get(key) or getattr(s, key, "") or "")
+
+        cfg = {"provider": prov}
+        for key in (
+            "gemini_api_key", "gemini_model", "openai_api_key", "openai_base_url", "openai_model",
+            "ollama_base_url", "ollama_model", "groq_api_key", "groq_model", "openrouter_api_key",
+            "openrouter_model", "cloudflare_account_id", "cloudflare_api_token", "cloudflare_model",
+            "local_whisper_model",
+        ):
+            cfg[key] = pick(key)
+        if cfg["gemini_model"] in RETIRED_GEMINI_MODELS:
+            cfg["gemini_model"] = DEFAULT_GEMINI_MODEL
+        if model and prov in self.AUTO_ORDER:
+            cfg[f"{prov}_model"] = model
+        # Ollama counts as configured only when the user chose it or saved its settings.
+        cfg["ollama_enabled"] = "1" if (prov == "ollama" or rt.get("ollama_model") or rt.get("ollama_base_url")) else ""
+        prefer = rt.get("prefer_local_ai")
+        cfg["prefer_local_ai"] = "1" if (s.prefer_local_ai if prefer in (None, "") else str(prefer).lower() in ("1", "true", "yes", "on")) else ""
         return cfg
+
+    @staticmethod
+    def configured_providers(cfg: dict[str, str]) -> list[str]:
+        """Providers that have what they need to make a call, in auto order."""
+        ready = {
+            "gemini": bool(cfg.get("gemini_api_key")),
+            "groq": bool(cfg.get("groq_api_key")),
+            "openrouter": bool(cfg.get("openrouter_api_key")),
+            "cloudflare": bool(cfg.get("cloudflare_api_token") and cfg.get("cloudflare_account_id")),
+            "openai": bool(cfg.get("openai_api_key")),
+            "ollama": bool(cfg.get("ollama_enabled")),
+        }
+        return [p for p in AIEngine.AUTO_ORDER if ready[p]]
 
     async def _call_llm(
         self,
@@ -77,22 +122,77 @@ class AIEngine:
         model: str | None = None,
         json_schema: dict[str, Any] | None = None,
     ) -> tuple[str, str, str]:
-        """Returns (output_text, provider_used, model_used)."""
-        cfg = await self._effective_config(provider, model)
-        prov = cfg["provider"]
+        """Returns (output_text, provider_used, model_used).
 
+        With ai_provider="auto" (or a saved provider) every configured provider is tried in turn;
+        a provider that fails (quota, rate limit, outage) is skipped for a minute. Passing
+        `provider` explicitly pins the call to that one provider.
+        """
+        cfg = await self._effective_config(provider, model)
+        ready = self.configured_providers(cfg)
+        if provider and provider.lower() != "auto":
+            chain = [provider.lower()]
+        else:
+            preferred = cfg["provider"]
+            chain = ([preferred] if preferred in ready else []) + [p for p in ready if p != preferred]
+        if not chain:
+            raise RuntimeError(
+                "No AI provider is set up. Paste a free key (Gemini, Groq, OpenRouter or Cloudflare) "
+                "on the AI page, or let your own AI agent do the work through the MCP tools."
+            )
+
+        now = time.monotonic()
+        live = [p for p in chain if self._cooldown_until.get(p, 0.0) <= now] or chain
+        failures: list[str] = []
+        for prov in live:
+            try:
+                text, mdl = await self._call_provider(prov, cfg, system_instruction, user_prompt, json_schema)
+                self._cooldown_until.pop(prov, None)
+                return text, prov, mdl
+            except Exception as exc:
+                self._cooldown_until[prov] = time.monotonic() + self.COOLDOWN_SECONDS
+                detail = f"{type(exc).__name__}: {exc}"[:300]
+                failures.append(f"{prov}: {detail}")
+                logger.warning("AI provider %s failed, trying the next one: %s", prov, detail)
+        raise RuntimeError("Every AI provider failed. " + " | ".join(failures))
+
+    async def _call_provider(
+        self,
+        prov: str,
+        cfg: dict[str, str],
+        system_instruction: str,
+        user_prompt: str,
+        json_schema: dict[str, Any] | None,
+    ) -> tuple[str, str]:
         if prov == "gemini":
             api_key = cfg["gemini_api_key"]
             if not api_key:
                 raise RuntimeError("GEMINI_API_KEY is not configured. Set it in Settings or .env.")
-            mdl = cfg["gemini_model"] or "gemini-4-hydrogen"
+            mdl = cfg["gemini_model"] or DEFAULT_GEMINI_MODEL
             text = await asyncio.wait_for(
-                asyncio.to_thread(
-                    self._call_gemini_sync, api_key, mdl, system_instruction, user_prompt, json_schema
-                ),
+                asyncio.to_thread(self._call_gemini_sync, api_key, mdl, system_instruction, user_prompt, json_schema),
                 timeout=90.0,
             )
-            return text, "gemini", mdl
+            return text, mdl
+
+        if prov in self._OPENAI_COMPAT:
+            key = cfg[f"{prov}_api_key"]
+            if not key:
+                raise RuntimeError(f"{prov} API key is not configured.")
+            mdl = cfg[f"{prov}_model"]
+            text = await self._call_openai_compatible(
+                self._OPENAI_COMPAT[prov], key, mdl, system_instruction, user_prompt, json_schema
+            )
+            return text, mdl
+
+        if prov == "cloudflare":
+            acc, token = cfg["cloudflare_account_id"], cfg["cloudflare_api_token"]
+            if not (acc and token):
+                raise RuntimeError("Cloudflare account ID and API token are not configured.")
+            base = f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/v1"
+            mdl = cfg["cloudflare_model"]
+            text = await self._call_openai_compatible(base, token, mdl, system_instruction, user_prompt, json_schema)
+            return text, mdl
 
         if prov == "openai":
             api_key = cfg["openai_api_key"]
@@ -101,36 +201,15 @@ class AIEngine:
             mdl = cfg["openai_model"] or "gpt-4o-mini"
             base = cfg["openai_base_url"].rstrip("/")
             allow_private = bool(getattr(self.settings, "allow_private_webhooks", False))
-            validate_outbound_url(
-                base,
-                allow_private=allow_private,
-                require_https=not allow_private,
-            )
-            body: dict[str, Any] = {
-                "model": mdl,
-                "messages": [
-                    {"role": "system", "content": system_instruction},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "temperature": 0.2,
-            }
-            if json_schema is not None:
-                body["response_format"] = {"type": "json_object"}
-            async with httpx.AsyncClient(timeout=90.0) as client:
-                resp = await client.post(
-                    f"{base}/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json=body,
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                return data["choices"][0]["message"]["content"], "openai", mdl
+            validate_outbound_url(base, allow_private=allow_private, require_https=not allow_private)
+            text = await self._call_openai_compatible(base, api_key, mdl, system_instruction, user_prompt, json_schema)
+            return text, mdl
 
         if prov == "ollama":
             mdl = cfg["ollama_model"] or "llama3.2"
             base = cfg["ollama_base_url"].rstrip("/")
             validate_outbound_url(base, allow_private=True, require_https=False)
-            body = {
+            body: dict[str, Any] = {
                 "model": mdl,
                 "stream": False,
                 "messages": [
@@ -143,10 +222,43 @@ class AIEngine:
             async with httpx.AsyncClient(timeout=120.0) as client:
                 resp = await client.post(f"{base}/api/chat", json=body)
                 resp.raise_for_status()
-                data = resp.json()
-                return data["message"]["content"], "ollama", mdl
+                return resp.json()["message"]["content"], mdl
 
         raise ValueError(f"Unsupported AI provider: {prov}")
+
+    @staticmethod
+    async def _call_openai_compatible(
+        base: str,
+        api_key: str,
+        model: str,
+        system_instruction: str,
+        user_prompt: str,
+        json_schema: dict[str, Any] | None,
+    ) -> str:
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_instruction},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": 0.2,
+        }
+        if json_schema is not None:
+            body["response_format"] = {"type": "json_object"}
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            resp = await client.post(f"{base.rstrip('/')}/chat/completions", headers=headers, json=body)
+            if resp.status_code == 400 and "response_format" in body:
+                # Some free models reject JSON mode; the prompt already asks for JSON.
+                body.pop("response_format")
+                resp = await client.post(f"{base.rstrip('/')}/chat/completions", headers=headers, json=body)
+            if resp.status_code >= 400:
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+            data = resp.json()
+        content = (data.get("choices") or [{}])[0].get("message", {}).get("content")
+        if not content:
+            raise RuntimeError("Empty response from model")
+        return content
 
     @staticmethod
     def _call_gemini_sync(
@@ -156,9 +268,7 @@ class AIEngine:
         user_prompt: str,
         json_schema: dict[str, Any] | None,
     ) -> str:
-        from google import genai  # type: ignore
-
-        client = genai.Client(api_key=api_key)
+        client = _gemini_client(api_key)
         kwargs: dict[str, Any] = {
             "model": model,
             "input": user_prompt,
@@ -449,9 +559,7 @@ class AIEngine:
     # ------------------------------------------------------------------
     @staticmethod
     def _ocr_gemini_sync(api_key: str, model: str, file_path: Path, mime_type: str) -> str:
-        from google import genai  # type: ignore
-
-        client = genai.Client(api_key=api_key)
+        client = _gemini_client(api_key)
         raw_bytes = file_path.read_bytes()
         b64 = base64.b64encode(raw_bytes).decode("ascii")
         prompt = (
@@ -470,9 +578,7 @@ class AIEngine:
 
     @staticmethod
     def _transcribe_gemini_sync(api_key: str, file_path: Path, mime_type: str) -> str:
-        from google import genai  # type: ignore
-
-        client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+        client = _gemini_client(api_key)
         uploaded = client.files.upload(
             file=str(file_path),
             config={"mime_type": mime_type} if mime_type else None,
@@ -506,10 +612,9 @@ class AIEngine:
 
     @staticmethod
     def _embed_gemini_sync(api_key: str, texts: list[str], dims: int = 768) -> list[list[float]]:
-        from google import genai  # type: ignore
         from google.genai import types  # type: ignore
 
-        client = genai.Client(api_key=api_key)
+        client = _gemini_client(api_key)
         resp = client.models.embed_content(
             model="gemini-embedding-001",
             contents=texts,
@@ -518,6 +623,31 @@ class AIEngine:
         embeddings = getattr(resp, "embeddings", None) or []
         return [list(getattr(e, "values", []) or []) for e in embeddings]
 
+    @staticmethod
+    def _transcribe_groq_sync(api_key: str, file_path: Path, mime_type: str) -> str:
+        if file_path.stat().st_size > 25 * 1024 * 1024:
+            raise RuntimeError("File is over Groq's 25 MB free-tier limit")
+        with httpx.Client(timeout=120.0) as client:
+            resp = client.post(
+                "https://api.groq.com/openai/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                files={"file": (file_path.name, file_path.read_bytes(), mime_type or "audio/ogg")},
+                data={"model": "whisper-large-v3-turbo", "response_format": "json"},
+            )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+        return str(resp.json().get("text") or "").strip()
+
+    def _models_dir(self) -> Path:
+        d = self.settings.resolved_data_dir() / "models"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    @staticmethod
+    def _use_local(available: bool, cfg: dict[str, str], cloud_ready: bool) -> bool:
+        """Local engines win when installed and preferred, or whenever no cloud option exists."""
+        return available and (bool(cfg.get("prefer_local_ai")) or not cloud_ready)
+
     async def ocr_media(
         self,
         chat_id: int | None = None,
@@ -525,12 +655,15 @@ class AIEngine:
         only_missing: bool = True,
         provider: str | None = None,
     ) -> dict[str, Any]:
-        """Extract text from downloaded photo media via Gemini Vision OCR and index into FTS5."""
+        """Extract text from downloaded photos (local RapidOCR or Gemini vision) and index it into FTS5."""
         cfg = await self._effective_config(provider)
         api_key = cfg["gemini_api_key"]
-        if not api_key:
-            raise RuntimeError("GEMINI_API_KEY is required for Image OCR. Configure it in Settings.")
-        model = cfg["gemini_model"] or "gemini-4-hydrogen"
+        use_local = self._use_local(local_ai.has_ocr(), cfg, bool(api_key))
+        if not use_local and not api_key:
+            raise RuntimeError(
+                "Image OCR needs the local pack (uv sync --extra local) or a Gemini key."
+            )
+        model = "rapidocr (local)" if use_local else (cfg["gemini_model"] or DEFAULT_GEMINI_MODEL)
 
         where = ["mf.downloaded = 1", "mf.media_type = 'photo'", "mf.local_path != ''"]
         params: list[Any] = []
@@ -562,16 +695,15 @@ class AIEngine:
             if not path.is_file():
                 continue
             try:
-                text = await asyncio.wait_for(
-                    asyncio.to_thread(
-                        self._ocr_gemini_sync,
-                        api_key,
-                        model,
-                        path,
-                        row.get("mime_type") or "image/jpeg",
-                    ),
-                    timeout=60.0,
-                )
+                if use_local:
+                    text = await asyncio.wait_for(asyncio.to_thread(local_ai.ocr, path), timeout=120.0)
+                else:
+                    text = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self._ocr_gemini_sync, api_key, model, path, row.get("mime_type") or "image/jpeg"
+                        ),
+                        timeout=60.0,
+                    )
                 await self.db.update_message_enrichment(
                     int(row["chat_id"]),
                     int(row["msg_id"]),
@@ -586,17 +718,29 @@ class AIEngine:
 
         return {"processed": processed, "extracted": extracted, "errors": errors, "model": model}
 
+    def _transcribe_engines(self, cfg: dict[str, str]) -> list[str]:
+        cloud = [e for e, k in (("groq", "groq_api_key"), ("gemini", "gemini_api_key")) if cfg.get(k)]
+        if local_ai.has_whisper():
+            return ["local", *cloud] if (cfg.get("prefer_local_ai") or not cloud) else [*cloud, "local"]
+        return cloud
+
     async def transcribe_media(
         self,
         chat_id: int | None = None,
         limit: int = 20,
         only_missing: bool = True,
     ) -> dict[str, Any]:
-        """Transcribe downloaded voice/audio/video_note files via gemini-3.5-transcribe and index into FTS5."""
-        cfg = await self._effective_config("gemini")
-        api_key = cfg["gemini_api_key"]
-        if not api_key:
-            raise RuntimeError("GEMINI_API_KEY is required for Audio Transcription. Configure it in Settings.")
+        """Transcribe downloaded voice/audio/video notes and index the text into FTS5.
+
+        Engines, first that works: local faster-whisper (offline, unlimited), Groq Whisper
+        (free tier), Gemini. A file that fails on one engine is retried on the next.
+        """
+        cfg = await self._effective_config()
+        engines = self._transcribe_engines(cfg)
+        if not engines:
+            raise RuntimeError(
+                "Audio transcription needs the local pack (uv sync --extra local), a Groq key or a Gemini key."
+            )
 
         where = [
             "mf.downloaded = 1",
@@ -627,6 +771,7 @@ class AIEngine:
         processed = 0
         transcribed = 0
         errors = 0
+        used: set[str] = set()
         for row in rows:
             path = Path(row["local_path"])
             if not path.is_file():
@@ -634,24 +779,51 @@ class AIEngine:
             mime = row.get("mime_type") or (
                 "audio/ogg" if row.get("media_type") == "voice" else "video/mp4" if row.get("media_type") == "video_note" else "audio/mpeg"
             )
-            try:
-                text = await asyncio.wait_for(
-                    asyncio.to_thread(self._transcribe_gemini_sync, api_key, path, mime),
-                    timeout=90.0,
-                )
-                await self.db.update_message_enrichment(
-                    int(row["chat_id"]),
-                    int(row["msg_id"]),
-                    transcript_text=text or " ",
-                )
-                processed += 1
-                if text.strip():
-                    transcribed += 1
-            except Exception as exc:
+            text: str | None = None
+            for engine in engines:
+                try:
+                    text = await self._transcribe_one(engine, cfg, path, mime)
+                    used.add(engine)
+                    break
+                except Exception as exc:
+                    logger.warning("Transcription via %s failed for %s/%s: %s", engine, row["chat_id"], row["msg_id"], exc)
+            if text is None:
                 errors += 1
-                logger.warning("Transcription failed for %s/%s: %s", row["chat_id"], row["msg_id"], exc)
+                continue
+            await self.db.update_message_enrichment(
+                int(row["chat_id"]),
+                int(row["msg_id"]),
+                transcript_text=text or " ",
+            )
+            processed += 1
+            if text.strip():
+                transcribed += 1
 
-        return {"processed": processed, "transcribed": transcribed, "errors": errors, "model": "gemini-3.5-transcribe"}
+        labels = {
+            "local": f"faster-whisper {cfg.get('local_whisper_model') or 'small'} (local)",
+            "groq": "groq whisper-large-v3-turbo",
+            "gemini": "gemini-3.5-transcribe",
+        }
+        return {
+            "processed": processed,
+            "transcribed": transcribed,
+            "errors": errors,
+            "model": ", ".join(labels[e] for e in engines if e in used) or labels[engines[0]],
+        }
+
+    async def _transcribe_one(self, engine: str, cfg: dict[str, str], path: Path, mime: str) -> str:
+        if engine == "local":
+            size = cfg.get("local_whisper_model") or "small"
+            return await asyncio.wait_for(
+                asyncio.to_thread(local_ai.transcribe, path, self._models_dir(), size), timeout=900.0
+            )
+        if engine == "groq":
+            return await asyncio.wait_for(
+                asyncio.to_thread(self._transcribe_groq_sync, cfg["groq_api_key"], path, mime), timeout=150.0
+            )
+        return await asyncio.wait_for(
+            asyncio.to_thread(self._transcribe_gemini_sync, cfg["gemini_api_key"], path, mime), timeout=90.0
+        )
 
     async def translate_messages(
         self,
@@ -738,23 +910,49 @@ class AIEngine:
             "model": model_used,
         }
 
+    def _embedding_backend(self, cfg: dict[str, str]) -> tuple[str, str, int] | None:
+        """(engine, stored model tag, dims). Index and search must agree, so both call this."""
+        api_key = cfg.get("gemini_api_key")
+        if self._use_local(local_ai.has_embeddings(), cfg, bool(api_key)):
+            return "local", local_ai.EMBED_TAG, local_ai.EMBED_DIMS
+        if api_key:
+            return "gemini", "gemini-embedding-001", 768
+        return None
+
+    async def _embed(self, engine: str, cfg: dict[str, str], texts: list[str]) -> list[list[float]]:
+        if engine == "local":
+            return await asyncio.wait_for(
+                asyncio.to_thread(local_ai.embed, texts, self._models_dir()), timeout=600.0
+            )
+        return await asyncio.wait_for(
+            asyncio.to_thread(self._embed_gemini_sync, cfg["gemini_api_key"], texts, 768), timeout=60.0
+        )
+
     async def index_embeddings(
         self,
         chat_id: int | None = None,
         limit: int = 200,
     ) -> dict[str, Any]:
-        """Generate and store 768-dim vector embeddings (gemini-embedding-001) for hybrid semantic search."""
-        cfg = await self._effective_config("gemini")
-        api_key = cfg["gemini_api_key"]
-        if not api_key:
-            raise RuntimeError("GEMINI_API_KEY is required for Semantic Search embeddings. Configure it in Settings.")
+        """Store vector embeddings for hybrid semantic search (local multilingual model or Gemini)."""
+        cfg = await self._effective_config()
+        backend = self._embedding_backend(cfg)
+        if backend is None:
+            raise RuntimeError(
+                "Semantic search needs the local pack (uv sync --extra local) or a Gemini key."
+            )
+        engine, tag, dims = backend
 
         where = ["TRIM(COALESCE(m.text, '') || ' ' || COALESCE(m.ocr_text, '') || ' ' || COALESCE(m.transcript_text, '')) != ''"]
         params: list[Any] = []
         if chat_id is not None:
             where.append("m.chat_id = ?")
             params.append(chat_id)
-        where.append("NOT EXISTS (SELECT 1 FROM message_embeddings me WHERE me.chat_id = m.chat_id AND me.msg_id = m.msg_id)")
+        # Re-embed rows indexed with another model, so search compares like with like.
+        where.append(
+            "NOT EXISTS (SELECT 1 FROM message_embeddings me WHERE me.chat_id = m.chat_id "
+            "AND me.msg_id = m.msg_id AND me.model = ?)"
+        )
+        params.append(tag)
 
         sql = f"""
             SELECT m.chat_id, m.msg_id, m.text, m.ocr_text, m.transcript_text
@@ -767,7 +965,7 @@ class AIEngine:
             rows = [dict(r) for r in await cur.fetchall()]
 
         if not rows:
-            return {"indexed": 0, "message": "All matching messages already have vector embeddings."}
+            return {"indexed": 0, "model": tag, "message": "All matching messages already have vector embeddings."}
 
         indexed = 0
         for i in range(0, len(rows), 40):
@@ -782,23 +980,14 @@ class AIEngine:
                 )[:2000]
                 for r in chunk
             ]
-            vectors = await asyncio.wait_for(
-                asyncio.to_thread(self._embed_gemini_sync, api_key, texts, 768),
-                timeout=60.0,
-            )
+            vectors = await self._embed(engine, cfg, texts)
             async with self.db.write_tx():
                 for row, vec in zip(chunk, vectors):
                     if vec:
-                        await self.db.upsert_embedding(
-                            int(row["chat_id"]),
-                            int(row["msg_id"]),
-                            "gemini-embedding-001",
-                            vec,
-                            commit=False,
-                        )
+                        await self.db.upsert_embedding(int(row["chat_id"]), int(row["msg_id"]), tag, vec, commit=False)
                         indexed += 1
 
-        return {"indexed": indexed, "model": "gemini-embedding-001", "dims": 768}
+        return {"indexed": indexed, "model": tag, "dims": dims}
 
     async def semantic_search(
         self,
@@ -806,18 +995,17 @@ class AIEngine:
         chat_id: int | None = None,
         limit: int = 25,
     ) -> dict[str, Any]:
-        """Hybrid search combining FTS5 keyword matching and Gemini vector embeddings (with FTS fallback)."""
-        cfg = await self._effective_config("gemini")
-        api_key = cfg["gemini_api_key"]
+        """Hybrid search: FTS5 keywords fused with vector similarity, falling back to FTS5 alone."""
+        cfg = await self._effective_config()
+        backend = self._embedding_backend(cfg)
         query_vec: list[float] | None = None
         mode = "fts_only"
+        tag: str | None = None
 
-        if api_key and query.strip():
+        if backend and query.strip():
+            engine, tag, _dims = backend
             try:
-                vecs = await asyncio.wait_for(
-                    asyncio.to_thread(self._embed_gemini_sync, api_key, [query.strip()], 768),
-                    timeout=30.0,
-                )
+                vecs = await self._embed(engine, cfg, [query.strip()])
                 if vecs and vecs[0]:
                     query_vec = vecs[0]
                     mode = "hybrid"
@@ -829,5 +1017,6 @@ class AIEngine:
             query_vector=query_vec,
             chat_id=chat_id,
             limit=max(1, min(limit, 100)),
+            model=tag,
         )
-        return {"query": query, "mode": mode, "count": len(items), "items": items}
+        return {"query": query, "mode": mode, "model": tag, "count": len(items), "items": items}

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Lock, Save, Trash2 } from "lucide-react";
 import { apiFetch, formatBytes } from "../api";
-import { GeminiKeySetup } from "../components/CredentialSetup";
+import { AiKeySetup } from "../components/CredentialSetup";
 
 interface Props {
   notify: (msg: string, tone?: "ok" | "err") => void;
@@ -15,10 +15,16 @@ const SAFETY_PRESET_DELAYS: Record<string, [number, number]> = {
 
 export default function SettingsPage({ notify }: Props) {
   const [info, setInfo] = useState<any>(null);
+  const [loaded, setLoaded] = useState<any>({});
   const [form, setForm] = useState<any>({
-    ai_provider: "gemini",
+    ai_provider: "auto",
+    groq_model: "openai/gpt-oss-120b",
+    openrouter_model: "openrouter/free",
+    cloudflare_model: "@cf/openai/gpt-oss-20b",
+    prefer_local_ai: true,
+    local_whisper_model: "small",
     gemini_api_key: "",
-    gemini_model: "gemini-4-hydrogen",
+    gemini_model: "gemini-flash-lite-latest",
     openai_api_key: "",
     openai_base_url: "https://api.openai.com/v1",
     openai_model: "gpt-4o-mini",
@@ -37,8 +43,29 @@ export default function SettingsPage({ notify }: Props) {
     try {
       const s = await apiFetch<any>("/api/settings");
       setInfo(s);
+      const snapshot = {
+        ai_provider: s.ai_provider,
+        gemini_model: s.gemini_model,
+        groq_model: s.groq_model,
+        openrouter_model: s.openrouter_model,
+        cloudflare_model: s.cloudflare_model,
+        prefer_local_ai: Boolean(s.prefer_local_ai),
+        local_whisper_model: s.local_whisper_model || "small",
+        openai_base_url: s.openai_base_url,
+        openai_model: s.openai_model,
+        ollama_base_url: s.ollama_base_url,
+        ollama_model: s.ollama_model,
+        safety_preset: s.safety_preset || "safe",
+        default_min_delay: s.default_min_delay,
+        default_max_delay: s.default_max_delay,
+        max_media_size_mb: s.max_media_size_mb,
+        flood_wait_max_sleep: s.flood_wait_max_sleep,
+        allow_private_webhooks: Boolean(s.allow_private_webhooks),
+      };
+      setLoaded(snapshot);
       setForm((prev: any) => ({
         ...prev,
+        ...snapshot,
         ai_provider: s.ai_provider,
         gemini_model: s.gemini_model,
         openai_base_url: s.openai_base_url,
@@ -90,9 +117,15 @@ export default function SettingsPage({ notify }: Props) {
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      // Send only what changed, so untouched defaults never get pinned in the database.
+      const updates: Record<string, any> = {};
+      for (const [k, v] of Object.entries(form)) {
+        const isSecret = k.endsWith("_api_key") || k === "webhook_secret";
+        if (isSecret ? String(v ?? "").trim() !== "" : loaded[k] !== v) updates[k] = v;
+      }
       await apiFetch("/api/settings", {
         method: "PUT",
-        body: JSON.stringify({ updates: form }),
+        body: JSON.stringify({ updates }),
       });
       notify("Ayarlar kaydedildi.");
       setForm((p: any) => ({ ...p, gemini_api_key: "", openai_api_key: "", webhook_secret: "" }));
@@ -111,42 +144,66 @@ export default function SettingsPage({ notify }: Props) {
     <form onSubmit={save} className="max-w-3xl space-y-10 pb-6">
       <section className="space-y-4">
         <div>
-          <h3 className="text-lg font-semibold text-white">Yapay zekâ sağlayıcısı</h3>
-          <p className="mt-1 text-sm text-slate-400">Özet, çeviri ve sorular için hangi servisin kullanılacağını seç.</p>
+          <h3 className="text-lg font-semibold text-white">Yapay zekâ</h3>
         </div>
+        <AiKeySetup onSaved={load} notify={notify} />
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
           <div>
-            <label className={label}>Varsayılan sağlayıcı</label>
+            <label className={label}>Hangi servis kullanılsın</label>
             <select
               value={form.ai_provider}
               onChange={(e) => setForm({ ...form, ai_provider: e.target.value })}
               className={field}
             >
-              <option value="gemini">Google Gemini</option>
-              <option value="openai">OpenAI veya uyumlu servis (DeepSeek, OpenRouter)</option>
-              <option value="ollama">Ollama (yerel, ücretsiz)</option>
+              <option value="auto">Otomatik: hazır olanı kullan, biri dolunca sıradakine geç</option>
+              <option value="gemini">Önce Google Gemini</option>
+              <option value="groq">Önce Groq</option>
+              <option value="openrouter">Önce OpenRouter</option>
+              <option value="cloudflare">Önce Cloudflare Workers AI</option>
+              <option value="openai">Önce OpenAI veya uyumlu servis</option>
+              <option value="ollama">Önce Ollama (yerel)</option>
             </select>
           </div>
           <div>
-            <label className={label}>Gemini modeli</label>
-            <input
-              value={form.gemini_model}
-              onChange={(e) => setForm({ ...form, gemini_model: e.target.value })}
+            <label className={label}>Yerel ses dökümü modeli</label>
+            <select
+              value={form.local_whisper_model}
+              onChange={(e) => setForm({ ...form, local_whisper_model: e.target.value })}
               className={field}
-            />
+            >
+              <option value="base">base: hızlı, Türkçede zayıf</option>
+              <option value="small">small: dengeli (önerilen)</option>
+              <option value="medium">medium: daha doğru, yavaş</option>
+              <option value="large-v3-turbo">large-v3-turbo: en doğru, en yavaş</option>
+            </select>
           </div>
-          <div className="md:col-span-2">
-            <div className={label}>Gemini API anahtarı</div>
-            <GeminiKeySetup configured={!!info?.gemini_api_key_set} onSaved={load} notify={notify} />
-            {info?.gemini_api_key_set && (
-              <button
-                type="button"
-                onClick={() => clearSecret("clear_gemini_api_key", "Gemini API anahtarı")}
-                className={`${clearBtn} mt-2`}
-              >
-                <Trash2 className="w-3.5 h-3.5" /> Anahtarı sil
-              </button>
-            )}
+          <label className="md:col-span-2 flex items-start gap-2.5 text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={!!form.prefer_local_ai}
+              onChange={(e) => setForm({ ...form, prefer_local_ai: e.target.checked })}
+              className="mt-1"
+            />
+            <span>
+              Yerel motorları önce kullan
+              <span className="block text-slate-500">Kapalıysa ses, görsel ve arama için önce bulut anahtarı denenir.</span>
+            </span>
+          </label>
+          <div>
+            <label className={label}>Gemini modeli</label>
+            <input value={form.gemini_model} onChange={(e) => setForm({ ...form, gemini_model: e.target.value })} className={field} />
+          </div>
+          <div>
+            <label className={label}>Groq modeli</label>
+            <input value={form.groq_model} onChange={(e) => setForm({ ...form, groq_model: e.target.value })} className={field} />
+          </div>
+          <div>
+            <label className={label}>OpenRouter modeli</label>
+            <input value={form.openrouter_model} onChange={(e) => setForm({ ...form, openrouter_model: e.target.value })} className={field} />
+          </div>
+          <div>
+            <label className={label}>Cloudflare modeli</label>
+            <input value={form.cloudflare_model} onChange={(e) => setForm({ ...form, cloudflare_model: e.target.value })} className={field} />
           </div>
           <div>
             <label className={label}>OpenAI uyumlu servis adresi</label>
