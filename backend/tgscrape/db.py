@@ -449,6 +449,11 @@ def _fallback_terms(query: str) -> list[str]:
     return [t for t in cleaned.split() if t not in ("AND", "OR", "NOT")]
 
 
+_KNOWN_MEDIA_EXT = " OR ".join(
+    f"lower(file_name) LIKE '%.{ext}'" for ext in ("jpg", "jpeg", "png", "webp", "mp4", "ogg")
+)
+
+
 class Database:
     def __init__(self, db_path: Path):
         self.db_path = db_path
@@ -464,6 +469,7 @@ class Database:
         self._conn.row_factory = aiosqlite.Row
         await self._conn.executescript(SCHEMA_SQL)
         await self._migrate()
+        await self._backfill_media_mime()
         await self._conn.commit()
         harden_data_dir(self.db_path.parent, self.db_path)
 
@@ -527,6 +533,28 @@ class Database:
             COMMIT;
             """
         )
+
+
+    async def _backfill_media_mime(self) -> None:
+        """Rows saved by the t.me/s scraper before it recorded MIME types (check first: no write lock when clean)."""
+        async with self.conn.execute(
+            f"SELECT 1 FROM media_files WHERE mime_type = '' AND ({_KNOWN_MEDIA_EXT}) LIMIT 1"
+        ) as cur:
+            needs_mime = await cur.fetchone() is not None
+        if needs_mime:
+            await self.conn.execute(
+                f"""
+                UPDATE media_files SET mime_type = CASE
+                    WHEN lower(file_name) LIKE '%.jpg' OR lower(file_name) LIKE '%.jpeg' THEN 'image/jpeg'
+                    WHEN lower(file_name) LIKE '%.png' THEN 'image/png'
+                    WHEN lower(file_name) LIKE '%.webp' THEN 'image/webp'
+                    WHEN lower(file_name) LIKE '%.mp4' THEN 'video/mp4'
+                    WHEN lower(file_name) LIKE '%.ogg' THEN 'audio/ogg'
+                    ELSE mime_type END
+                WHERE mime_type = '' AND ({_KNOWN_MEDIA_EXT})
+                """
+            )
+            await self.conn.commit()
 
     async def close(self) -> None:
         if self._conn is not None:

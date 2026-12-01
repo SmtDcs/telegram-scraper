@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import mimetypes
 import os
 import random
 import re
@@ -83,6 +84,12 @@ def deterministic_public_chat_id(username: str) -> int:
     digest = hashlib.sha256(f"t.me/s/{clean}".encode("utf-8")).digest()
     val = int.from_bytes(digest[:6], "big") % 900_000_000_000
     return -(2_000_000_000_000 + val)
+
+
+def _guess_mime(file_name: str) -> str:
+    """t.me/s pages give no MIME type; derive it from the file extension we chose."""
+    mime = mimetypes.guess_type(file_name)[0] or ""
+    return "" if mime == "application/octet-stream" else mime
 
 
 def _default_media_ext(media_type: str, content_type: str = "") -> str:
@@ -648,6 +655,7 @@ class PublicChannelScraper:
                                             "msg_id": mid,
                                             "media_type": m["media_type"],
                                             "file_name": file_name,
+                                            "mime_type": _guess_mime(file_name),
                                             "file_size": fsize,
                                             "local_path": local_path,
                                             "remote_url": remote_url,

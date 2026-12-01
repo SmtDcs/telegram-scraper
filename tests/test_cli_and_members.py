@@ -90,3 +90,30 @@ def test_cli_reports_locked_session_without_traceback(tmp_path: Path, monkeypatc
         assert "Traceback" not in result.output
     finally:
         holder.release_all()
+
+
+@pytest.mark.asyncio
+async def test_public_media_gets_mime_type_and_old_rows_are_backfilled(tmp_path: Path):
+    from tgscrape.public_scraper import _guess_mime
+
+    assert (_guess_mime("5_photo.jpg"), _guess_mime("5_video.mp4"), _guess_mime("5_voice.ogg")) == (
+        "image/jpeg",
+        "video/mp4",
+        "audio/ogg",
+    )
+    assert _guess_mime("5_document.bin") == ""
+
+    cfg = Settings(DATA_DIR=tmp_path)
+    db = Database(cfg.db_path)
+    await db.connect()
+    await db.upsert_chat({"id": -1003, "title": "Kanal"})
+    for name in ("1_photo.jpg", "2_video.mp4", "3_document.bin"):
+        await db.upsert_media({"chat_id": -1003, "msg_id": int(name[0]), "media_type": "x", "file_name": name, "remote_url": f"https://x/{name}"})
+    await db.close()
+
+    db = Database(cfg.db_path)
+    await db.connect()
+    async with db.conn.execute("SELECT file_name, mime_type FROM media_files ORDER BY file_name") as cur:
+        rows = [tuple(r) for r in await cur.fetchall()]
+    await db.close()
+    assert rows == [("1_photo.jpg", "image/jpeg"), ("2_video.mp4", "video/mp4"), ("3_document.bin", "")]

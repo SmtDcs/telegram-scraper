@@ -87,6 +87,8 @@ claude mcp add teleharvest -- uv --directory /ABSOLUTE/PATH/TO/telegram-scraper 
 Your AI agent immediately gets **25 native Telegram tools**:
 `inspect_telegram_target`, `scrape_public_channel`, `list_accounts`, `list_dialogs`, `list_chats`, `scrape_chat`, `scrape_members`, `search_messages`, `get_message_thread`, `get_analytics`, `export_dataset`, `get_overview_stats`, `discover_similar_channels`, `global_telegram_search`, `scrape_stories`, `list_stories`, `get_channel_bi_metrics`, `semantic_search_messages`, plus agent-mode AI tools that need no key: `get_ai_setup`, `get_messages_for_ai`, `save_message_labels`, `save_translations`, `get_photos_for_ocr`, `save_ocr_texts`, `enrich_media`.
 
+> A Telegram account session can be open in only one process, so Telegram doesn't revoke it as a duplicate login. While the web server (`tgscrape start`) is running, the tools that talk to Telegram through your account (`list_dialogs`, `scrape_chat`, `scrape_members`, `discover_similar_channels`, `global_telegram_search`, `scrape_stories`) and the matching CLI commands report that the account is in use. Stop the server to use them from an agent, or run those jobs from the web UI. Tools that read the local archive, public channels and the AI tools work either way.
+
 ### Option 2: Agent Skill + `--json` CLI (No MCP Needed)
 The repository includes [`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), and a portable Agent Skill at [`.agents/skills/teleharvest/SKILL.md`](.agents/skills/teleharvest/SKILL.md).
 
