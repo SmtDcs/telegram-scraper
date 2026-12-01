@@ -263,6 +263,10 @@ def parse_proxy_url(proxy_url: str | None) -> tuple[Any, dict[str, Any]]:
     return proxy_tuple, {}
 
 
+class SessionLockedError(RuntimeError):
+    """Another process (usually the running web server) holds this Telegram session."""
+
+
 class SessionLock:
     """Advisory OS file locks (`fcntl.flock`) preventing concurrent Telethon session use across processes."""
 
@@ -281,9 +285,9 @@ class SessionLock:
             _lock_nb(fh)
         except OSError as exc:
             fh.close()
-            raise RuntimeError(
+            raise SessionLockedError(
                 f"Session '{session_path.name}' is already locked by another process "
-                f"(such as 'tgscrape serve'). Stop the other process before opening this session "
+                f"(such as 'tgscrape start' or 'tgscrape serve'). Stop the other process before opening this session "
                 f"directly to prevent Telegram AuthKeyDuplicatedError."
             ) from exc
         try:

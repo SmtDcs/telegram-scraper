@@ -25,7 +25,7 @@ from .exporter import Exporter
 from .listener import LiveMonitor
 from .public_scraper import PublicChannelScraper
 from .scraper import TelegramScraper
-from .security import mask_proxy_url
+from .security import SessionLockedError, mask_proxy_url
 
 app = typer.Typer(
     name="tgscrape",
@@ -41,7 +41,15 @@ console = Console()
 
 
 def _run(coro):
-    return asyncio.run(coro)
+    try:
+        return asyncio.run(coro)
+    except SessionLockedError:
+        console.print(
+            "[red]This Telegram account is in use by the running TeleHarvest server.[/red]\n"
+            f"Use the web UI or the API at http://{settings.host}:{settings.port} for this, "
+            "or stop the server and run the command again."
+        )
+        raise typer.Exit(1) from None
 
 
 async def _ctx():

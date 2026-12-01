@@ -1341,7 +1341,7 @@ class TelegramScraper:
             if not is_basic_group:
                 try:
                     async for u in client.iter_participants(entity, filter=ChannelParticipantsAdmins):
-                        if await self._wait_if_paused(pause_event, cancel_event):
+                        if len(saved_ids) >= limit or await self._wait_if_paused(pause_event, cancel_event):
                             break
                         part = getattr(u, "participant", None)
                         role = "creator" if isinstance(part, ChannelParticipantCreator) else "admin"
