@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from "react";
 import { Download, Pause, Play, Plus, Power, Trash2, XCircle } from "lucide-react";
 import { apiFetch, authUrl, ChatItem, ExportFileItem, formatBytes, formatDate, JobItem, ScheduleItem } from "../api";
+import { Lang, t } from "../i18n";
 
 interface Props {
   notify: (msg: string, tone?: "ok" | "err") => void;
   refreshTick: number;
+  lang?: Lang;
 }
 
 const PAUSABLE_JOB_TYPES = new Set(["scrape_messages", "scrape_public", "scrape_members", "download_media"]);
 
-export default function JobsExportsPage({ notify, refreshTick }: Props) {
+export default function JobsExportsPage({ notify, refreshTick, lang = "tr" }: Props) {
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [exportsList, setExportsList] = useState<ExportFileItem[]>([]);
@@ -59,7 +61,7 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
           include_members: expForm.include_members,
         }),
       });
-      notify(`Dışa aktarma hazır: ${res.file_name} (${formatBytes(res.size_bytes)})`);
+      notify(t(lang, "Dışa aktarma hazır", "Export ready") + `: ${res.file_name} (${formatBytes(res.size_bytes)})`);
       load();
     } catch (e: any) {
       notify(e.message, "err");
@@ -74,11 +76,11 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
     const needsTarget = schForm.job_type === "scrape_public";
 
     if (needsChat && !schForm.chat_id) {
-      notify("Bu görev türü için bir kanal veya grup seç.", "err");
+      notify(t(lang, "Bu görev türü için bir kanal veya grup seç.", "Pick a channel or group for this task type."), "err");
       return;
     }
     if (needsTarget && !schForm.target.trim()) {
-      notify("Açık kanal için @kanaladi veya t.me/kanaladi gir.", "err");
+      notify(t(lang, "Açık kanal için @kanaladi veya t.me/kanaladi gir.", "Enter @channelname or t.me/channelname for the public channel."), "err");
       return;
     }
 
@@ -88,7 +90,7 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
         : schForm.job_type === "download_media"
         ? { limit: 200 }
         : schForm.job_type === "ai_digest"
-        ? { limit: 150, language: "Turkish" }
+        ? { limit: 150, language: lang === "en" ? "English" : "Turkish" }
         : { incremental: true, limit: 500 };
 
     try {
@@ -102,7 +104,7 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
           params,
         }),
       });
-      notify("Zamanlanmış görev eklendi.");
+      notify(t(lang, "Zamanlanmış görev eklendi.", "Scheduled task added."));
       setSchForm({ name: "", job_type: "scrape_messages", chat_id: "", target: "", cron_expr: "0 */6 * * *" });
       load();
     } catch (err: any) {
@@ -116,7 +118,7 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
         method: "PATCH",
         body: JSON.stringify({ enabled: !s.enabled }),
       });
-      notify(`${s.enabled ? "Duraklatıldı" : "Yeniden başlatıldı"}: ${s.name}`);
+      notify(`${s.enabled ? t(lang, "Duraklatıldı", "Paused") : t(lang, "Yeniden başlatıldı", "Resumed")}: ${s.name}`);
       load();
     } catch (err: any) {
       notify(err.message, "err");
@@ -141,36 +143,36 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
     <div className="space-y-10">
       {/* Export */}
       <section>
-        <h3 className="text-lg font-semibold text-white mb-1">Dışa aktar</h3>
+        <h3 className="text-lg font-semibold text-white mb-1">{t(lang, "Dışa aktar", "Export")}</h3>
         <p className="text-sm text-slate-400 mb-4 max-w-2xl">
-          Arşivi dosya olarak indir. Kanal seçmezsen tüm arşiv, arama kutusunu doldurursan yalnız eşleşen mesajlar aktarılır.
+          {t(lang, "Arşivi dosya olarak indir. Kanal seçmezsen tüm arşiv, arama kutusunu doldurursan yalnız eşleşen mesajlar aktarılır.", "Download the archive as a file. With no channel selected you get everything; a search term limits it to matching messages.")}
         </p>
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 flex flex-wrap items-center gap-3 text-sm">
           <select
             value={expForm.format}
             onChange={(e) => setExpForm({ ...expForm, format: e.target.value })}
-            aria-label="Dosya biçimi"
+            aria-label={t(lang, "Dosya biçimi", "File format")}
             className={fieldCls}
           >
-            <option value="xlsx">Excel (.xlsx, 4 sayfa)</option>
-            <option value="json">JSON (tüm üst veri)</option>
-            <option value="jsonl">JSONL (yapay zekâ ve veri işleme)</option>
+            <option value="xlsx">{t(lang, "Excel (.xlsx, 4 sayfa)", "Excel (.xlsx, 4 sheets)")}</option>
+            <option value="json">{t(lang, "JSON (tüm üst veri)", "JSON (full metadata)")}</option>
+            <option value="jsonl">{t(lang, "JSONL (yapay zekâ ve veri işleme)", "JSONL (AI and data pipelines)")}</option>
             <option value="csv">CSV (UTF-8 BOM)</option>
-            <option value="members_csv">Üyeler, CSV</option>
-            <option value="members_json">Üyeler, JSON</option>
-            <option value="html">HTML arşiv (Telegram görünümü)</option>
-            <option value="markdown">Markdown rapor (Obsidian)</option>
-            <option value="sqlite">SQLite yedek, filtrelenmiş (.db)</option>
-            <option value="edgelist_csv">Gephi ağ dosyası, CSV</option>
-            <option value="graph_json">Kanal ağı, JSON</option>
+            <option value="members_csv">{t(lang, "Üyeler, CSV", "Members, CSV")}</option>
+            <option value="members_json">{t(lang, "Üyeler, JSON", "Members, JSON")}</option>
+            <option value="html">{t(lang, "HTML arşiv (Telegram görünümü)", "HTML archive (Telegram look)")}</option>
+            <option value="markdown">{t(lang, "Markdown rapor (Obsidian)", "Markdown report (Obsidian)")}</option>
+            <option value="sqlite">{t(lang, "SQLite yedek, filtrelenmiş (.db)", "SQLite backup, filtered (.db)")}</option>
+            <option value="edgelist_csv">{t(lang, "Gephi ağ dosyası, CSV", "Gephi edge list, CSV")}</option>
+            <option value="graph_json">{t(lang, "Kanal ağı, JSON", "Channel graph, JSON")}</option>
           </select>
           <select
             value={expForm.chat_id}
             onChange={(e) => setExpForm({ ...expForm, chat_id: e.target.value })}
-            aria-label="Kanal"
+            aria-label={t(lang, "Kanal", "Channel")}
             className={`${fieldCls} max-w-full`}
           >
-            <option value="">Tüm kanallar</option>
+            <option value="">{t(lang, "Tüm kanallar", "All channels")}</option>
             {chats.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.title}
@@ -180,8 +182,8 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
           <input
             value={expForm.q}
             onChange={(e) => setExpForm({ ...expForm, q: e.target.value })}
-            placeholder="Arama filtresi (isteğe bağlı)"
-            aria-label="Arama filtresi"
+            placeholder={t(lang, "Arama filtresi (isteğe bağlı)", "Search filter (optional)")}
+            aria-label={t(lang, "Arama filtresi", "Search filter")}
             className={`${fieldCls} w-full sm:w-56`}
           />
           <label className="flex items-center gap-1.5 text-sm text-slate-300">
@@ -191,20 +193,20 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
               onChange={(e) => setExpForm({ ...expForm, include_members: e.target.checked })}
               className="accent-sky-500"
             />
-            Üyeleri de ekle
+            {t(lang, "Üyeleri de ekle", "Include members")}
           </label>
           <button
             disabled={expBusy}
             onClick={runExport}
             className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-2 rounded-xl cursor-pointer disabled:opacity-50"
           >
-            <Download className="w-4 h-4" /> {expBusy ? "Hazırlanıyor" : "Dışa aktar"}
+            <Download className="w-4 h-4" /> {expBusy ? t(lang, "Hazırlanıyor", "Preparing") : t(lang, "Dışa aktar", "Export")}
           </button>
         </div>
 
         {exportsList.length > 0 && (
           <div className="mt-6">
-            <h4 className="text-sm font-medium text-slate-400 mb-1">Son dışa aktarılanlar</h4>
+            <h4 className="text-sm font-medium text-slate-400 mb-1">{t(lang, "Son dışa aktarılanlar", "Recent exports")}</h4>
             <ul className="divide-y divide-slate-800 border-t border-slate-800">
               {exportsList.slice(0, 9).map((f) => (
                 <li key={f.file_name}>
@@ -234,10 +236,10 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
       {/* Jobs */}
       <section>
         <h3 className="text-lg font-semibold text-white mb-4">
-          İşler <span className="text-slate-500 font-normal">({jobs.length})</span>
+          {t(lang, "İşler", "Jobs")} <span className="text-slate-500 font-normal">({jobs.length})</span>
         </h3>
         {jobs.length === 0 ? (
-          <p className="text-sm text-slate-500">Henüz iş çalışmadı. Bir kanalı arşivlediğinde burada görünür.</p>
+          <p className="text-sm text-slate-500">{t(lang, "Henüz iş çalışmadı. Bir kanalı arşivlediğinde burada görünür.", "No jobs have run yet. Archive a channel and it shows up here.")}</p>
         ) : (
           <ul className="divide-y divide-slate-800 border-t border-slate-800">
             {jobs.map((j) => {
@@ -257,8 +259,8 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
                         <button
                           onClick={() => apiFetch(`/api/jobs/${j.id}/pause`, { method: "POST" }).then(load)}
                           className="text-amber-400 hover:bg-amber-500/10 p-1 rounded cursor-pointer"
-                          title="Duraklat"
-                          aria-label="Duraklat"
+                          title={t(lang, "Duraklat", "Pause")}
+                          aria-label={t(lang, "Duraklat", "Pause")}
                         >
                           <Pause className="w-4 h-4" />
                         </button>
@@ -267,8 +269,8 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
                         <button
                           onClick={() => apiFetch(`/api/jobs/${j.id}/resume`, { method: "POST" }).then(load)}
                           className="text-emerald-400 hover:bg-emerald-500/10 p-1 rounded cursor-pointer"
-                          title="Devam et"
-                          aria-label="Devam et"
+                          title={t(lang, "Devam et", "Resume")}
+                          aria-label={t(lang, "Devam et", "Resume")}
                         >
                           <Play className="w-4 h-4" />
                         </button>
@@ -277,8 +279,8 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
                         <button
                           onClick={() => apiFetch(`/api/jobs/${j.id}/cancel`, { method: "POST" }).then(load)}
                           className="text-rose-400 hover:bg-rose-500/10 p-1 rounded cursor-pointer"
-                          title="İptal et"
-                          aria-label="İptal et"
+                          title={t(lang, "İptal et", "Cancel")}
+                          aria-label={t(lang, "İptal et", "Cancel")}
                         >
                           <XCircle className="w-4 h-4" />
                         </button>
@@ -293,7 +295,7 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
                   <div className="flex flex-wrap justify-between text-xs text-slate-500 gap-x-3 gap-y-0.5">
                     <span className="truncate min-w-0">{j.message}</span>
                     <span className="shrink-0">
-                      {j.items_saved} kayıt · {j.media_downloaded} medya · {formatDate(j.created_at)}
+                      {j.items_saved} {t(lang, "kayıt", "saved")} · {j.media_downloaded} {t(lang, "medya", "media")} · {formatDate(j.created_at)}
                     </span>
                   </div>
                 </li>
@@ -305,9 +307,9 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
 
       {/* Schedules */}
       <section className="pb-6">
-        <h3 className="text-lg font-semibold text-white mb-1">Zamanlanmış görevler</h3>
+        <h3 className="text-lg font-semibold text-white mb-1">{t(lang, "Zamanlanmış görevler", "Scheduled tasks")}</h3>
         <p className="text-sm text-slate-400 mb-4 max-w-2xl">
-          Bir işi düzenli aralıklarla kendiliğinden çalıştır. Sıklığı cron biçiminde yaz; varsayılan her 6 saatte bir.
+          {t(lang, "Bir işi düzenli aralıklarla kendiliğinden çalıştır. Sıklığı cron biçiminde yaz; varsayılan her 6 saatte bir.", "Run a job on a fixed schedule. Write the interval as a cron expression; the default is every 6 hours.")}
         </p>
         <form
           onSubmit={addSchedule}
@@ -317,20 +319,20 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
             required
             value={schForm.name}
             onChange={(e) => setSchForm({ ...schForm, name: e.target.value })}
-            placeholder="Görev adı (ör. 6 saatte bir yeni mesajlar)"
-            aria-label="Görev adı"
+            placeholder={t(lang, "Görev adı (ör. 6 saatte bir yeni mesajlar)", "Task name (e.g. new messages every 6 hours)")}
+            aria-label={t(lang, "Görev adı", "Task name")}
             className={`${fieldCls} flex-1 min-w-44`}
           />
           <select
             value={schForm.job_type}
             onChange={(e) => setSchForm({ ...schForm, job_type: e.target.value, chat_id: "", target: "" })}
-            aria-label="Görev türü"
+            aria-label={t(lang, "Görev türü", "Task type")}
             className={fieldCls}
           >
-            <option value="scrape_messages">Yeni mesajları çek (bağlı hesap)</option>
-            <option value="scrape_public">Açık kanalı arşivle (t.me/s)</option>
-            <option value="download_media">Eksik medyayı indir (bağlı hesap)</option>
-            <option value="ai_digest">Yapay zekâ özeti çıkar</option>
+            <option value="scrape_messages">{t(lang, "Yeni mesajları çek (bağlı hesap)", "Fetch new messages (connected account)")}</option>
+            <option value="scrape_public">{t(lang, "Açık kanalı arşivle (t.me/s)", "Archive public channel (t.me/s)")}</option>
+            <option value="download_media">{t(lang, "Eksik medyayı indir (bağlı hesap)", "Download missing media (connected account)")}</option>
+            <option value="ai_digest">{t(lang, "Yapay zekâ özeti çıkar", "AI digest")}</option>
           </select>
 
           {schForm.job_type === "scrape_public" ? (
@@ -338,8 +340,8 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
               required
               value={schForm.target}
               onChange={(e) => setSchForm({ ...schForm, target: e.target.value })}
-              placeholder="@kanaladi veya t.me/kanaladi"
-              aria-label="Kanal"
+              placeholder={t(lang, "@kanaladi veya t.me/kanaladi", "@channelname or t.me/channelname")}
+              aria-label={t(lang, "Kanal", "Channel")}
               className={`${fieldCls} w-full sm:w-52`}
             />
           ) : (
@@ -347,10 +349,10 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
               required={schForm.job_type === "scrape_messages" || schForm.job_type === "download_media"}
               value={schForm.chat_id}
               onChange={(e) => setSchForm({ ...schForm, chat_id: e.target.value })}
-              aria-label="Kanal"
+              aria-label={t(lang, "Kanal", "Channel")}
               className={`${fieldCls} max-w-full sm:max-w-52`}
             >
-              <option value="">{schForm.job_type === "ai_digest" ? "Tüm kanallar (isteğe bağlı)" : "Kanal seç"}</option>
+              <option value="">{schForm.job_type === "ai_digest" ? t(lang, "Tüm kanallar (isteğe bağlı)", "All channels (optional)") : t(lang, "Kanal seç", "Choose a channel")}</option>
               {chats.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.title}
@@ -364,21 +366,21 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
             value={schForm.cron_expr}
             onChange={(e) => setSchForm({ ...schForm, cron_expr: e.target.value })}
             placeholder="0 */6 * * *"
-            aria-label="Cron ifadesi"
+            aria-label={t(lang, "Cron ifadesi", "Cron expression")}
             className={`${fieldCls} w-36 font-mono text-xs`}
           />
           <button className="inline-flex items-center gap-1 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-2 rounded-xl cursor-pointer">
-            <Plus className="w-4 h-4" /> Görevi ekle
+            <Plus className="w-4 h-4" /> {t(lang, "Görevi ekle", "Add task")}
           </button>
         </form>
 
         <div className="mt-5">
           {schedules.length === 0 ? (
-            <p className="text-sm text-slate-500">Henüz zamanlanmış görev yok. Yukarıdaki formdan bir tane ekleyebilirsin.</p>
+            <p className="text-sm text-slate-500">{t(lang, "Henüz zamanlanmış görev yok. Yukarıdaki formdan bir tane ekleyebilirsin.", "No scheduled tasks. Use the form above to add one.")}</p>
           ) : (
             <ul className="divide-y divide-slate-800 border-t border-slate-800">
               {schedules.map((s) => {
-                let targetLabel = s.chat_title || "Tüm kanallar";
+                let targetLabel = s.chat_title || t(lang, "Tüm kanallar", "All channels");
                 if (s.job_type === "scrape_public") {
                   try {
                     const p = JSON.parse(s.params_json || "{}");
@@ -393,18 +395,18 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
                         <span>{s.name}</span>
                         <code className="text-xs text-slate-400">{s.cron_expr}</code>
                         <span className={`text-xs font-medium ${enabled ? "text-emerald-400" : "text-slate-500"}`}>
-                          {enabled ? "Açık" : "Duraklatıldı"}
+                          {enabled ? t(lang, "Açık", "On") : t(lang, "Duraklatıldı", "Paused")}
                         </span>
                       </div>
                       <div className="text-xs text-slate-500 mt-0.5 break-words">
-                        {s.job_type} · {targetLabel} · Sonraki çalışma: {enabled ? formatDate(s.next_run_at) : "duraklatıldı"}
+                        {s.job_type} · {targetLabel} · {t(lang, "Sonraki çalışma", "Next run")}: {enabled ? formatDate(s.next_run_at) : t(lang, "duraklatıldı", "paused")}
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         onClick={() => toggleScheduleEnabled(s)}
-                        title={enabled ? "Duraklat" : "Yeniden başlat"}
-                        aria-label={enabled ? "Duraklat" : "Yeniden başlat"}
+                        title={enabled ? t(lang, "Duraklat", "Pause") : t(lang, "Yeniden başlat", "Resume")}
+                        aria-label={enabled ? t(lang, "Duraklat", "Pause") : t(lang, "Yeniden başlat", "Resume")}
                         className={`p-1.5 rounded-lg cursor-pointer ${
                           enabled
                             ? "text-emerald-400 hover:bg-emerald-500/10"
@@ -415,8 +417,8 @@ export default function JobsExportsPage({ notify, refreshTick }: Props) {
                       </button>
                       <button
                         onClick={() => apiFetch(`/api/schedules/${s.id}`, { method: "DELETE" }).then(load)}
-                        title="Sil"
-                        aria-label="Sil"
+                        title={t(lang, "Sil", "Delete")}
+                        aria-label={t(lang, "Sil", "Delete")}
                         className="text-rose-400 hover:bg-rose-500/10 p-1.5 rounded-lg cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />

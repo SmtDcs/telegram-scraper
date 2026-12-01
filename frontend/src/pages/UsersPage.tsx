@@ -10,13 +10,15 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { apiFetch, authUrl, ChatItem, formatBytes, UserItem } from "../api";
+import { Lang, t } from "../i18n";
 
 interface Props {
   notify: (msg: string, tone?: "ok" | "err") => void;
   onNavigate: (tab: string, extra?: Record<string, any>) => void;
+  lang?: Lang;
 }
 
-export default function UsersPage({ notify, onNavigate }: Props) {
+export default function UsersPage({ notify, onNavigate, lang = "tr" }: Props) {
   const [users, setUsers] = useState<UserItem[]>([]);
   const [total, setTotal] = useState(0);
   const [chats, setChats] = useState<ChatItem[]>([]);
@@ -71,7 +73,7 @@ export default function UsersPage({ notify, onNavigate }: Props) {
           include_members: true,
         }),
       });
-      notify(`Üye listesi indirildi: ${res.file_name} (${formatBytes(res.size_bytes)})`);
+      notify(t(lang, "Üye listesi indirildi", "Member list downloaded") + `: ${res.file_name} (${formatBytes(res.size_bytes)})`);
       const a = document.createElement("a");
       a.href = authUrl(`/api/exports/${encodeURIComponent(res.file_name)}`);
       a.download = res.file_name;
@@ -105,20 +107,20 @@ export default function UsersPage({ notify, onNavigate }: Props) {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Kullanıcı adı, isim, telefon, bio veya ID ara"
+            placeholder={t(lang, "Kullanıcı adı, isim, telefon, bio veya ID ara", "Search username, name, phone, bio or ID")}
             className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-sm text-white focus:outline-none focus:border-sky-500"
           />
         </form>
         <select
           value={chatId}
-          aria-label="Grup"
+          aria-label={t(lang, "Grup", "Group")}
           onChange={(e) => {
             setChatId(e.target.value);
             setPage(0);
           }}
           className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
         >
-          <option value="">Tüm gruplar</option>
+          <option value="">{t(lang, "Tüm gruplar", "All groups")}</option>
           {chats.map((c) => (
             <option key={c.id} value={c.id}>
               {c.title}
@@ -127,18 +129,18 @@ export default function UsersPage({ notify, onNavigate }: Props) {
         </select>
         <select
           value={role}
-          aria-label="Rol"
+          aria-label={t(lang, "Rol", "Role")}
           onChange={(e) => {
             setRole(e.target.value);
             setPage(0);
           }}
           className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
         >
-          <option value="">Tüm roller</option>
-          <option value="creator">Kurucu</option>
-          <option value="admin">Yönetici</option>
-          <option value="member">Üye</option>
-          <option value="sender">Mesaj yazan</option>
+          <option value="">{t(lang, "Tüm roller", "All roles")}</option>
+          <option value="creator">{t(lang, "Kurucu", "Owner")}</option>
+          <option value="admin">{t(lang, "Yönetici", "Admin")}</option>
+          <option value="member">{t(lang, "Üye", "Member")}</option>
+          <option value="sender">{t(lang, "Mesaj yazan", "Has posted")}</option>
         </select>
         <label className="flex items-center gap-1.5 text-sm text-slate-300 cursor-pointer">
           <input
@@ -150,7 +152,7 @@ export default function UsersPage({ notify, onNavigate }: Props) {
             }}
             className="accent-sky-500"
           />
-          Birden çok grupta olanlar
+          {t(lang, "Birden çok grupta olanlar", "In more than one group")}
         </label>
         <label className="flex items-center gap-1.5 text-sm text-slate-300 cursor-pointer">
           <input
@@ -183,17 +185,17 @@ export default function UsersPage({ notify, onNavigate }: Props) {
             onClick={() => exportMembers("members_csv")}
             className="inline-flex items-center gap-1.5 text-sm border border-slate-700 bg-slate-900 hover:bg-slate-800 text-white font-medium px-3 py-1.5 rounded-xl cursor-pointer disabled:opacity-40"
           >
-            <Download className="w-3.5 h-3.5" /> {exportBusy === "members_csv" ? "Hazırlanıyor" : "Üyeleri CSV olarak dışa aktar"}
+            <Download className="w-3.5 h-3.5" /> {exportBusy === "members_csv" ? t(lang, "Hazırlanıyor", "Preparing") : t(lang, "Üyeleri CSV olarak dışa aktar", "Export members as CSV")}
           </button>
           <button
             disabled={exportBusy !== null}
             onClick={() => exportMembers("members_json")}
             className="inline-flex items-center gap-1.5 text-sm border border-slate-700 bg-slate-900 hover:bg-slate-800 text-white font-medium px-3 py-1.5 rounded-xl cursor-pointer disabled:opacity-40"
           >
-            <Download className="w-3.5 h-3.5" /> {exportBusy === "members_json" ? "Hazırlanıyor" : "Üyeleri JSON olarak dışa aktar"}
+            <Download className="w-3.5 h-3.5" /> {exportBusy === "members_json" ? t(lang, "Hazırlanıyor", "Preparing") : t(lang, "Üyeleri JSON olarak dışa aktar", "Export members as JSON")}
           </button>
           <span className="text-sm text-slate-400">
-            <strong className="text-white font-semibold">{total.toLocaleString("tr-TR")}</strong> kullanıcı
+            <strong className="text-white font-semibold">{total.toLocaleString("tr-TR")}</strong> {t(lang, "kullanıcı", "users")}
           </span>
         </div>
       </div>
@@ -203,18 +205,18 @@ export default function UsersPage({ notify, onNavigate }: Props) {
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="text-sm text-slate-400 border-b border-slate-800">
               <tr>
-                <th className="px-4 py-3 font-medium">Kullanıcı</th>
-                <th className="px-4 py-3 font-medium">Rol ve rozetler</th>
-                <th className="px-4 py-3 font-medium">Telefon ve durum</th>
-                <th className="px-4 py-3 font-medium">Gruplar</th>
-                <th className="px-4 py-3 font-medium text-right">Mesaj</th>
+                <th className="px-4 py-3 font-medium">{t(lang, "Kullanıcı", "User")}</th>
+                <th className="px-4 py-3 font-medium">{t(lang, "Rol ve rozetler", "Roles and badges")}</th>
+                <th className="px-4 py-3 font-medium">{t(lang, "Telefon ve durum", "Phone and status")}</th>
+                <th className="px-4 py-3 font-medium">{t(lang, "Gruplar", "Groups")}</th>
+                <th className="px-4 py-3 font-medium text-right">{t(lang, "Mesaj", "Messages")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
               {users.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-12 text-center text-sm text-slate-500">
-                    Henüz kişi yok. Hedefler sayfasından bir grubun üyelerini çek ya da mesajlarını arşivle.
+                    {t(lang, "Henüz kişi yok. Kanallar sayfasından bir grubun üyelerini çek ya da mesajlarını arşivle.", "No people yet. On the Channels page, fetch a group’s members or archive its messages.")}
                   </td>
                 </tr>
               ) : (
@@ -222,7 +224,7 @@ export default function UsersPage({ notify, onNavigate }: Props) {
                   <tr key={u.id} className="hover:bg-slate-900">
                     <td className="px-4 py-3">
                       <div className="font-medium text-white">
-                        {[u.first_name, u.last_name].filter(Boolean).join(" ") || `Kullanıcı #${u.id}`}
+                        {[u.first_name, u.last_name].filter(Boolean).join(" ") || `${t(lang, "Kullanıcı", "User")} #${u.id}`}
                       </div>
                       <div className="text-xs text-slate-500">
                         {u.username ? `@${u.username}` : `ID: ${u.id}`}
@@ -256,7 +258,7 @@ export default function UsersPage({ notify, onNavigate }: Props) {
                         ) : null}
                         {u.is_scam ? (
                           <span className="text-rose-400 font-medium inline-flex items-center gap-0.5">
-                            <ShieldAlert className="w-3 h-3" /> Dolandırıcı olarak işaretli
+                            <ShieldAlert className="w-3 h-3" /> {t(lang, "Dolandırıcı olarak işaretli", "Flagged as scam")}
                           </span>
                         ) : null}
                       </div>
@@ -288,7 +290,7 @@ export default function UsersPage({ notify, onNavigate }: Props) {
       {total > limit && (
         <div className="flex items-center justify-between pt-2">
           <span className="text-sm text-slate-400">
-            Sayfa {page + 1} / {totalPages}
+            {t(lang, "Sayfa", "Page")} {page + 1} / {totalPages}
           </span>
           <div className="flex gap-2">
             <button
@@ -296,14 +298,14 @@ export default function UsersPage({ notify, onNavigate }: Props) {
               onClick={() => setPage((p) => Math.max(0, p - 1))}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white disabled:opacity-40 cursor-pointer"
             >
-              <ChevronLeft className="w-4 h-4" /> Önceki
+              <ChevronLeft className="w-4 h-4" /> {t(lang, "Önceki", "Previous")}
             </button>
             <button
               disabled={(page + 1) * limit >= total}
               onClick={() => setPage((p) => p + 1)}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white disabled:opacity-40 cursor-pointer"
             >
-              Sonraki <ChevronRight className="w-4 h-4" />
+              {t(lang, "Sonraki", "Next")} <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>

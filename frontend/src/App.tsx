@@ -80,6 +80,9 @@ function groupLabel(lang: Lang, g: NavGroup): string {
 export default function App() {
   const [tab, setTab] = useState("overview");
   const [lang, setLang] = useState<Lang>(() => getStoredLang());
+  // The WebSocket handler is set up once; read the current language through a ref.
+  const langRef = useRef(lang);
+  langRef.current = lang;
   const [uiMode, setUiMode] = useState<UiMode>(() => getStoredUiMode());
   const [mcpOpen, setMcpOpen] = useState(false);
   const [msgFilters, setMsgFilters] = useState<{ chatId?: number; senderId?: number; entity?: string } | undefined>();
@@ -174,15 +177,16 @@ export default function App() {
             scheduleRefresh();
           } else if (data.type === "account_quarantined") {
             const accLabel = data.account_id ? `#${data.account_id}` : "";
-            const reason = data.reason || "Telegram güvenlik / donma / spam uyarısı";
-            notify(`Hesap karantinaya alındı ${accLabel}: ${reason}`, "err");
+            const l = langRef.current;
+            const reason = data.reason || t(l, "Telegram güvenlik / donma / spam uyarısı", "Telegram security, freeze or spam warning");
+            notify(`${t(l, "Hesap karantinaya alındı", "Account quarantined")} ${accLabel}: ${reason}`, "err");
             scheduleRefresh();
           } else if (["new_message", "message_edited", "message_deleted", "alert_triggered"].includes(data.type)) {
             setLiveEvents((prev) => [data, ...prev].slice(0, 150));
             setAlertEventCounter((c) => c + 1);
             scheduleRefresh();
             if (data.type === "alert_triggered" && data.alert) {
-              notify(`Alarm [${data.alert.rule_name}]: ${data.alert.chat_title}`, "ok");
+              notify(`${t(langRef.current, "Alarm", "Alert")} [${data.alert.rule_name}]: ${data.alert.chat_title}`, "ok");
             }
           }
         } catch {
@@ -203,7 +207,7 @@ export default function App() {
     e.preventDefault();
     const candidate = tokenInput.trim();
     if (!candidate) {
-      setTokenError("Lütfen geçerli bir API Token girin.");
+      setTokenError(t(lang, "API token'ı gir.", "Enter the API token."));
       return;
     }
     setTokenChecking(true);
@@ -217,7 +221,7 @@ export default function App() {
         return;
       }
       if (!res.ok) {
-        setTokenError(`Sunucu yanıtı: HTTP ${res.status}`);
+        setTokenError(`${t(lang, "Sunucu yanıtı", "Server response")}: HTTP ${res.status}`);
         return;
       }
       setApiToken(candidate);
@@ -226,7 +230,7 @@ export default function App() {
       setRefreshTick((t) => t + 1);
       notify(t(lang, "Giriş yapıldı.", "Signed in."));
     } catch (err: any) {
-      setTokenError(err?.message || "Bağlantı hatası.");
+      setTokenError(err?.message || t(lang, "Bağlantı hatası.", "Connection error."));
     } finally {
       setTokenChecking(false);
     }
@@ -422,19 +426,19 @@ export default function App() {
               onOpenMcp={() => setMcpOpen(true)}
             />
           )}
-          {tab === "accounts" && <AccountsPage notify={notify} />}
-          {tab === "targets" && <TargetsPage notify={notify} onNavigate={navigate} />}
+          {tab === "accounts" && <AccountsPage notify={notify} lang={lang} />}
+          {tab === "targets" && <TargetsPage notify={notify} onNavigate={navigate} lang={lang} />}
           {tab === "discover" && <DiscoverPage lang={lang} notify={notify} onNavigate={navigate} />}
           {tab === "messages" && <MessagesPage initialFilters={msgFilters} notify={notify} lang={lang} />}
-          {tab === "media" && <MediaPage notify={notify} />}
-          {tab === "users" && <UsersPage notify={notify} onNavigate={navigate} />}
+          {tab === "media" && <MediaPage notify={notify} lang={lang} />}
+          {tab === "users" && <UsersPage notify={notify} onNavigate={navigate} lang={lang} />}
           {tab === "live" && (
-            <LiveAlertsPage liveEvents={liveEvents} alertEventCounter={alertEventCounter} notify={notify} />
+            <LiveAlertsPage liveEvents={liveEvents} alertEventCounter={alertEventCounter} notify={notify} lang={lang} />
           )}
           {tab === "ai" && <AiPage notify={notify} lang={lang} />}
           {tab === "analytics" && <AnalyticsPage notify={notify} onNavigate={navigate} lang={lang} />}
-          {tab === "jobs" && <JobsExportsPage notify={notify} refreshTick={refreshTick} />}
-          {tab === "settings" && <SettingsPage notify={notify} />}
+          {tab === "jobs" && <JobsExportsPage notify={notify} refreshTick={refreshTick} lang={lang} />}
+          {tab === "settings" && <SettingsPage notify={notify} lang={lang} />}
         </main>
       </div>
 

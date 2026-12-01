@@ -16,12 +16,14 @@ import {
 } from "lucide-react";
 import { AccountItem, apiFetch, SetupInfo } from "../api";
 import { TelegramAppSetup } from "../components/CredentialSetup";
+import { Lang, t } from "../i18n";
 
 interface Props {
   notify: (msg: string, tone?: "ok" | "err") => void;
+  lang?: Lang;
 }
 
-function formatCountdown(iso?: string | null, nowMs?: number): string | null {
+function formatCountdown(lang: Lang, iso?: string | null, nowMs?: number): string | null {
   if (!iso) return null;
   const target = Date.parse(iso);
   if (Number.isNaN(target)) return null;
@@ -30,12 +32,13 @@ function formatCountdown(iso?: string | null, nowMs?: number): string | null {
   const h = Math.floor(diffSec / 3600);
   const m = Math.floor((diffSec % 3600) / 60);
   const s = diffSec % 60;
-  if (h > 0) return `${h}sa ${m}dk ${s}sn`;
-  if (m > 0) return `${m}dk ${s}sn`;
-  return `${s}sn`;
+  const [hu, mu, su] = lang === "en" ? ["h", "m", "s"] : ["sa", "dk", "sn"];
+  if (h > 0) return `${h}${hu} ${m}${mu} ${s}${su}`;
+  if (m > 0) return `${m}${mu} ${s}${su}`;
+  return `${s}${su}`;
 }
 
-export default function AccountsPage({ notify }: Props) {
+export default function AccountsPage({ notify, lang = "tr" }: Props) {
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [tgApp, setTgApp] = useState<SetupInfo["telegram_app"] | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -129,10 +132,10 @@ export default function AccountsPage({ notify }: Props) {
             : null
         );
         if (st.status === "authorized") {
-          notify(`${qrModal.acc.name} QR kodla bağlandı.`);
+          notify(t(lang, `${qrModal.acc.name} QR kodla bağlandı.`, `${qrModal.acc.name} signed in with the QR code.`));
           load();
         } else if (st.status === "error" && st.error) {
-          notify(`QR kodla giriş başarısız: ${st.error}`, "err");
+          notify(t(lang, `QR kodla giriş başarısız: ${st.error}`, `QR sign-in failed: ${st.error}`), "err");
         }
       } catch {
         // ignore transient
@@ -143,7 +146,7 @@ export default function AccountsPage({ notify }: Props) {
 
   const testProxyUrl = async (url: string) => {
     if (!url.trim()) {
-      notify("Test etmek için önce bir proxy adresi gir.", "err");
+      notify(t(lang, "Test etmek için önce bir proxy adresi gir.", "Enter a proxy address first."), "err");
       return;
     }
     setTestingProxy(true);
@@ -159,8 +162,8 @@ export default function AccountsPage({ notify }: Props) {
       setProxyTestRes(res);
       notify(
         res.ok
-          ? `Proxy çalışıyor${res.latency_ms != null ? ` (${res.latency_ms} ms)` : ""}`
-          : `Proxy çalışmıyor: ${res.detail || "bağlanılamadı"}`,
+          ? t(lang, "Proxy çalışıyor", "Proxy works") + (res.latency_ms != null ? ` (${res.latency_ms} ms)` : "")
+          : t(lang, "Proxy çalışmıyor: ", "Proxy failed: ") + (res.detail || t(lang, "bağlanılamadı", "no connection")),
         res.ok ? "ok" : "err"
       );
     } catch (e: any) {
@@ -177,13 +180,13 @@ export default function AccountsPage({ notify }: Props) {
       await apiFetch("/api/accounts", {
         method: "POST",
         body: JSON.stringify({
-          name: form.name.trim() || `hesap-${accounts.length + 1}`,
+          name: form.name.trim() || `${t(lang, "hesap", "account")}-${accounts.length + 1}`,
           phone: form.phone,
           proxy_url: form.proxy_url,
           is_default: form.is_default || accounts.length === 0,
         }),
       });
-      notify("Hesap eklendi. Şimdi telefonla veya QR kodla giriş yap.");
+      notify(t(lang, "Hesap eklendi. Şimdi telefonla veya QR kodla giriş yap.", "Account added. Now sign in by phone or QR code."));
       setShowAdd(false);
       setForm({ name: "", api_id: "", api_hash: "", phone: "", proxy_url: "", is_default: false });
       setProxyTestRes(null);
@@ -199,13 +202,13 @@ export default function AccountsPage({ notify }: Props) {
       await apiFetch("/api/accounts/import-string", {
         method: "POST",
         body: JSON.stringify({
-          name: importForm.name.trim() || `hesap-${accounts.length + 1}`,
+          name: importForm.name.trim() || `${t(lang, "hesap", "account")}-${accounts.length + 1}`,
           session_string: importForm.session_string.trim(),
           proxy_url: importForm.proxy_url.trim(),
           is_default: importForm.is_default,
         }),
       });
-      notify("StringSession içe aktarıldı. Hesabı kullanmak için Bağlan'a bas.");
+      notify(t(lang, "StringSession içe aktarıldı. Hesabı kullanmak için Bağlan'a bas.", "StringSession imported. Press Connect to use the account."));
       setShowImport(false);
       setImportForm({ name: "", api_id: "", api_hash: "", session_string: "", proxy_url: "", is_default: false });
       load();
@@ -220,9 +223,9 @@ export default function AccountsPage({ notify }: Props) {
       setExportModal({ acc, value: res.session_string });
       try {
         await navigator.clipboard.writeText(res.session_string);
-        notify("StringSession panoya kopyalandı.");
+        notify(t(lang, "StringSession panoya kopyalandı.", "StringSession copied to the clipboard."));
       } catch {
-        notify("StringSession hazır. Aşağıdan kopyalayabilirsin.");
+        notify(t(lang, "StringSession hazır. Aşağıdan kopyalayabilirsin.", "StringSession is ready to copy below."));
       }
     } catch (err: any) {
       notify(err.message, "err");
@@ -247,7 +250,7 @@ export default function AccountsPage({ notify }: Props) {
           is_default: editDefault,
         }),
       });
-      notify("Hesap ayarları güncellendi.");
+      notify(t(lang, "Hesap ayarları güncellendi.", "Account settings saved."));
       setEditModal(null);
       setProxyTestRes(null);
       load();
@@ -262,7 +265,7 @@ export default function AccountsPage({ notify }: Props) {
         method: "PATCH",
         body: JSON.stringify({ clear_quarantine: true }),
       });
-      notify(`${acc.name} için karantina ve bekleme durumu kaldırıldı.`);
+      notify(t(lang, `${acc.name} için karantina ve bekleme durumu kaldırıldı.`, `Quarantine and wait cleared for ${acc.name}.`));
       load();
     } catch (err: any) {
       notify(err.message, "err");
@@ -277,7 +280,7 @@ export default function AccountsPage({ notify }: Props) {
         body: JSON.stringify({ phone: phoneInput }),
       });
       if (res.status === "authorized") {
-        notify("Hesap zaten giriş yapmış.");
+        notify(t(lang, "Hesap zaten giriş yapmış.", "This account is already signed in."));
         setPhoneModal(null);
         load();
       } else {
@@ -298,7 +301,7 @@ export default function AccountsPage({ notify }: Props) {
       });
       if (res.status === "needs_password") {
         setNeeds2fa(true);
-        notify("İki adımlı doğrulama parolası gerekli.");
+        notify(t(lang, "İki adımlı doğrulama parolası gerekli.", "Two-step verification password required."));
       } else if (res.status === "authorized") {
         notify(res.message);
         setPhoneModal(null);
@@ -308,7 +311,7 @@ export default function AccountsPage({ notify }: Props) {
         setPasswordInput("");
         load();
       } else {
-        notify(res.message || "Kod doğrulanamadı. Kodu kontrol edip tekrar dene.", "err");
+        notify(res.message || t(lang, "Kod doğrulanamadı. Kodu kontrol edip tekrar dene.", "The code was not accepted. Check it and try again."), "err");
       }
     } catch (err: any) {
       notify(err.message, "err");
@@ -319,7 +322,7 @@ export default function AccountsPage({ notify }: Props) {
     try {
       const res = await apiFetch<any>(`/api/accounts/${acc.id}/auth/qr/start`, { method: "POST" });
       if (res.status === "authorized") {
-        notify("Hesap zaten bağlı.");
+        notify(t(lang, "Hesap zaten bağlı.", "This account is already connected."));
         load();
         return;
       }
@@ -337,7 +340,7 @@ export default function AccountsPage({ notify }: Props) {
         body: JSON.stringify({ password: qrPass }),
       });
       if (res.status === "authorized") {
-        notify("Doğrulama tamamlandı, hesap bağlandı.");
+        notify(t(lang, "Doğrulama tamamlandı, hesap bağlandı.", "Verified. The account is connected."));
         setQrModal(null);
         setQrPass("");
         load();
@@ -354,7 +357,7 @@ export default function AccountsPage({ notify }: Props) {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="max-w-2xl">
           <p className="text-[15px] text-slate-400 leading-relaxed">
-            Gruplar, gizli kanallar ve üye listeleri için bir Telegram hesabı bağla. Açık kanallar hesapsız da arşivlenir.
+            {t(lang, "Gruplar, gizli kanallar ve üye listeleri için bir Telegram hesabı bağla. Açık kanallar hesapsız da arşivlenir.", "Connect a Telegram account for groups, private channels and member lists. Public channels can be archived without one.")}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -365,7 +368,7 @@ export default function AccountsPage({ notify }: Props) {
             }}
             className="inline-flex items-center gap-2 border border-slate-700 hover:bg-slate-800 text-slate-200 font-medium text-sm px-4 py-2.5 rounded-xl cursor-pointer"
           >
-            <Upload className="w-4 h-4" /> StringSession içe aktar
+            <Upload className="w-4 h-4" /> {t(lang, "StringSession içe aktar", "Import StringSession")}
           </button>
           <button
             onClick={() => {
@@ -374,38 +377,38 @@ export default function AccountsPage({ notify }: Props) {
             }}
             className="inline-flex items-center gap-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-4 py-2.5 rounded-xl cursor-pointer"
           >
-            <Plus className="w-4 h-4" /> Hesap ekle
+            <Plus className="w-4 h-4" /> {t(lang, "Hesap ekle", "Add account")}
           </button>
         </div>
       </div>
 
       {tgApp?.configured && !showAdd && (
-        <TelegramAppSetup configured apiId={tgApp.api_id} onSaved={load} notify={notify} />
+        <TelegramAppSetup lang={lang} configured apiId={tgApp.api_id} onSaved={load} notify={notify} />
       )}
 
       {(showAdd || showImport) && !tgApp?.configured && (
         <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 max-w-3xl">
-          <h3 className="text-lg font-semibold text-white">Önce Telegram uygulamanı kaydet</h3>
+          <h3 className="text-lg font-semibold text-white">{t(lang, "Önce Telegram uygulamanı kaydet", "Register your Telegram app first")}</h3>
           <p className="mt-1 mb-4 text-sm text-slate-400">
-            Telegram, hesap bağlayan her araçtan bir uygulama kimliği ister. Bunu bir kez yaparsın; sonraki hesaplarda sorulmaz.
+            {t(lang, "Telegram, hesap bağlayan her araçtan bir uygulama kimliği ister. Bunu bir kez yaparsın; sonraki hesaplarda sorulmaz.", "Telegram requires an app ID from any tool that signs in to an account. You do this once; later accounts reuse it.")}
           </p>
-          <TelegramAppSetup configured={false} onSaved={load} notify={notify} />
+          <TelegramAppSetup lang={lang} configured={false} onSaved={load} notify={notify} />
         </section>
       )}
 
       {showAdd && tgApp?.configured && (
         <form onSubmit={handleCreate} className="rounded-2xl border border-slate-800 bg-slate-900 p-5 grid grid-cols-1 md:grid-cols-2 gap-4 max-w-3xl">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Hesap adı (isteğe bağlı)</label>
+            <label className="block text-xs text-slate-400 mb-1">{t(lang, "Hesap adı (isteğe bağlı)", "Account name (optional)")}</label>
             <input
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="ana-hesap"
+              placeholder={t(lang, "ana-hesap", "main-account")}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Telefon (isteğe bağlı; QR kodla girecekseniz boş bırak)</label>
+            <label className="block text-xs text-slate-400 mb-1">{t(lang, "Telefon (isteğe bağlı; QR kodla girecekseniz boş bırak)", "Phone (optional; leave empty to sign in with a QR code)")}</label>
             <input
               value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
@@ -414,12 +417,12 @@ export default function AccountsPage({ notify }: Props) {
             />
           </div>
           <div className="md:col-span-2">
-            <label className="block text-xs text-slate-400 mb-1">Proxy adresi (isteğe bağlı)</label>
+            <label className="block text-xs text-slate-400 mb-1">{t(lang, "Proxy adresi (isteğe bağlı)", "Proxy address (optional)")}</label>
             <div className="flex gap-2">
               <input
                 value={form.proxy_url}
                 onChange={(e) => setForm({ ...form, proxy_url: e.target.value })}
-                placeholder="socks5://kullanici:parola@sunucu:1080 veya mtproto://sunucu:443?secret=..."
+                placeholder={t(lang, "socks5://kullanici:parola@sunucu:1080 veya mtproto://sunucu:443?secret=...", "socks5://user:pass@host:1080 or mtproto://host:443?secret=...")}
                 className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
               />
               <button
@@ -428,14 +431,14 @@ export default function AccountsPage({ notify }: Props) {
                 onClick={() => testProxyUrl(form.proxy_url)}
                 className="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-xl cursor-pointer disabled:opacity-40"
               >
-                <Wifi className="w-3.5 h-3.5 text-emerald-400" /> {testingProxy ? "Test ediliyor" : "Proxy’yi test et"}
+                <Wifi className="w-3.5 h-3.5 text-emerald-400" /> {testingProxy ? t(lang, "Test ediliyor", "Testing") : t(lang, "Proxy’yi test et", "Test proxy")}
               </button>
             </div>
             {proxyTestRes && (
               <div className={`text-xs mt-1.5 ${proxyTestRes.ok ? "text-emerald-400" : "text-rose-400"}`}>
                 {proxyTestRes.ok
-                  ? `Bağlantı çalışıyor${proxyTestRes.latency_ms != null ? ` · ${proxyTestRes.latency_ms} ms` : ""}`
-                  : `Bağlanılamadı: ${proxyTestRes.detail || "nedeni bilinmiyor"}`}
+                  ? t(lang, "Bağlantı çalışıyor", "Connection works") + (proxyTestRes.latency_ms != null ? ` · ${proxyTestRes.latency_ms} ms` : "")
+                  : t(lang, "Bağlanılamadı: ", "Could not connect: ") + (proxyTestRes.detail || t(lang, "nedeni bilinmiyor", "unknown reason"))}
               </div>
             )}
           </div>
@@ -447,14 +450,14 @@ export default function AccountsPage({ notify }: Props) {
                 onChange={(e) => setForm({ ...form, is_default: e.target.checked })}
                 className="accent-sky-500"
               />
-              Varsayılan hesap yap
+              {t(lang, "Varsayılan hesap yap", "Make default account")}
             </label>
             <div className="flex gap-2">
               <button type="button" onClick={() => setShowAdd(false)} className="px-4 py-2 text-sm text-slate-400 hover:text-white cursor-pointer">
-                Vazgeç
+                {t(lang, "Vazgeç", "Cancel")}
               </button>
               <button className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-5 py-2 rounded-xl cursor-pointer">
-                Hesabı kaydet
+                {t(lang, "Hesabı kaydet", "Save account")}
               </button>
             </div>
           </div>
@@ -464,20 +467,20 @@ export default function AccountsPage({ notify }: Props) {
       <section>
         {accounts.length > 0 && (
           <h3 className="text-lg font-semibold text-white mb-1">
-            Bağlı hesaplar <span className="text-slate-500 font-normal">({accounts.length})</span>
+            {t(lang, "Bağlı hesaplar", "Connected accounts")} <span className="text-slate-500 font-normal">({accounts.length})</span>
           </h3>
         )}
         {accounts.length === 0 ? (
           <div className="border-y border-slate-800 py-10 max-w-2xl">
-            <p className="text-[15px] text-slate-200">Henüz Telegram hesabı eklenmedi.</p>
+            <p className="text-[15px] text-slate-200">{t(lang, "Henüz Telegram hesabı eklenmedi.", "No Telegram account yet.")}</p>
             <p className="text-sm text-slate-500 mt-1">
-              Gizli kanallar, grup üyeleri ve canlı izleme için “Hesap ekle” ile başla. Yalnız açık kanalları arşivleyeceksen hesap gerekmez.
+              {t(lang, "Gizli kanallar, grup üyeleri ve canlı izleme için “Hesap ekle” ile başla. Yalnız açık kanalları arşivleyeceksen hesap gerekmez.", "Private channels, group members and live monitoring need an account; start with “Add account”. Archiving public channels only works without one.")}
             </p>
           </div>
         ) : (
           <ul className="divide-y divide-slate-800 border-t border-slate-800">
             {accounts.map((acc) => {
-              const countdown = formatCountdown(acc.flood_wait_until, nowMs);
+              const countdown = formatCountdown(lang, acc.flood_wait_until, nowMs);
               const isQuarantined = acc.status === "quarantined";
               const isFloodWait = acc.status === "flood_wait" || Boolean(countdown);
 
@@ -487,25 +490,25 @@ export default function AccountsPage({ notify }: Props) {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                         <span className="font-semibold text-white text-lg">{acc.name}</span>
-                        {acc.is_default ? <span className="text-sm text-sky-400">Varsayılan</span> : null}
+                        {acc.is_default ? <span className="text-sm text-sky-400">{t(lang, "Varsayılan", "Default")}</span> : null}
                         {isQuarantined && (
                           <span className="inline-flex items-center gap-1 text-sm text-rose-400">
-                            <AlertTriangle className="w-3.5 h-3.5 self-center" /> Karantinada
+                            <AlertTriangle className="w-3.5 h-3.5 self-center" /> {t(lang, "Karantinada", "Quarantined")}
                           </span>
                         )}
                       </div>
                       <div className="text-sm text-slate-400 mt-0.5 break-words">
-                        {acc.username ? `@${acc.username}` : acc.first_name || "Giriş bekleniyor"} · api_id {acc.api_id} · api_hash{" "}
+                        {acc.username ? `@${acc.username}` : acc.first_name || t(lang, "Giriş bekleniyor", "Not signed in")} · api_id {acc.api_id} · api_hash{" "}
                         {acc.api_hash_masked}
                       </div>
                       {acc.proxy_url && <div className="text-sm text-slate-400 mt-1 break-all">Proxy: {acc.proxy_url}</div>}
                       {countdown && (
                         <div className="text-sm text-amber-400 mt-1.5">
-                          Telegram bu hesabı bekletiyor, kalan süre: <strong className="font-semibold">{countdown}</strong>
+                          {t(lang, "Telegram bu hesabı bekletiyor, kalan süre:", "Telegram rate limit, time left:")} <strong className="font-semibold">{countdown}</strong>
                         </div>
                       )}
                       {acc.last_error && (
-                        <p className="text-sm text-rose-400 mt-1.5 break-words">Son hata: {acc.last_error}</p>
+                        <p className="text-sm text-rose-400 mt-1.5 break-words">{t(lang, "Son hata", "Last error")}: {acc.last_error}</p>
                       )}
                     </div>
                     <span
@@ -529,26 +532,26 @@ export default function AccountsPage({ notify }: Props) {
                         onClick={() => clearQuarantine(acc)}
                         className="inline-flex items-center gap-1.5 text-sm border border-rose-500/40 hover:bg-rose-500/10 text-rose-400 px-3 py-1.5 rounded-lg cursor-pointer font-medium"
                       >
-                        <ShieldCheck className="w-3.5 h-3.5" /> Karantinayı kaldır
+                        <ShieldCheck className="w-3.5 h-3.5" /> {t(lang, "Karantinayı kaldır", "Clear quarantine")}
                       </button>
                     )}
                     {acc.status === "connected" ? (
                       <button
                         onClick={async () => {
                           await apiFetch(`/api/accounts/${acc.id}/disconnect`, { method: "POST" });
-                          notify("Bağlantı kesildi.");
+                          notify(t(lang, "Bağlantı kesildi.", "Disconnected."));
                           load();
                         }}
                         className="inline-flex items-center gap-1.5 text-sm border border-slate-700 hover:bg-slate-800 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
                       >
-                        <Unplug className="w-3.5 h-3.5" /> Bağlantıyı kes
+                        <Unplug className="w-3.5 h-3.5" /> {t(lang, "Bağlantıyı kes", "Disconnect")}
                       </button>
                     ) : (
                       <button
                         onClick={async () => {
                           try {
                             await apiFetch(`/api/accounts/${acc.id}/connect`, { method: "POST" });
-                            notify("Hesap bağlandı.");
+                            notify(t(lang, "Hesap bağlandı.", "Account connected."));
                             load();
                           } catch (e: any) {
                             notify(e.message, "err");
@@ -556,7 +559,7 @@ export default function AccountsPage({ notify }: Props) {
                         }}
                         className="inline-flex items-center gap-1.5 text-sm bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3 py-1.5 rounded-lg cursor-pointer"
                       >
-                        <Plug className="w-3.5 h-3.5" /> Bağlan
+                        <Plug className="w-3.5 h-3.5" /> {t(lang, "Bağlan", "Connect")}
                       </button>
                     )}
                     <button
@@ -568,37 +571,37 @@ export default function AccountsPage({ notify }: Props) {
                       }}
                       className="inline-flex items-center gap-1.5 text-sm border border-slate-700 hover:bg-slate-800 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
                     >
-                      <Phone className="w-3.5 h-3.5" /> Telefonla giriş
+                      <Phone className="w-3.5 h-3.5" /> {t(lang, "Telefonla giriş", "Phone sign-in")}
                     </button>
                     <button
                       onClick={() => startQr(acc)}
                       className="inline-flex items-center gap-1.5 text-sm border border-slate-700 hover:bg-slate-800 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
                     >
-                      <QrCode className="w-3.5 h-3.5" /> QR kodla giriş
+                      <QrCode className="w-3.5 h-3.5" /> {t(lang, "QR kodla giriş", "QR sign-in")}
                     </button>
                     <button
                       onClick={() => openEditModal(acc)}
                       className="inline-flex items-center gap-1.5 text-sm border border-slate-700 hover:bg-slate-800 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
                     >
-                      <Settings2 className="w-3.5 h-3.5" /> Proxy ve ayarlar
+                      <Settings2 className="w-3.5 h-3.5" /> {t(lang, "Proxy ve ayarlar", "Proxy and settings")}
                     </button>
                     <button
                       onClick={() => handleExportString(acc)}
                       className="inline-flex items-center gap-1.5 text-sm border border-slate-700 hover:bg-slate-800 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer"
-                      title="Telethon StringSession’ı dışa aktar"
+                      title={t(lang, "Telethon StringSession’ı dışa aktar", "Export the Telethon StringSession")}
                     >
-                      <Download className="w-3.5 h-3.5" /> StringSession dışa aktar
+                      <Download className="w-3.5 h-3.5" /> {t(lang, "StringSession dışa aktar", "Export StringSession")}
                     </button>
                     <button
                       onClick={async () => {
-                        if (!confirm(`'${acc.name}' hesabını ve oturum dosyasını silmek istiyor musun?`)) return;
+                        if (!confirm(t(lang, `'${acc.name}' hesabını ve oturum dosyasını silmek istiyor musun?`, `Delete '${acc.name}' and its session file?`))) return;
                         await apiFetch(`/api/accounts/${acc.id}`, { method: "DELETE" });
-                        notify("Hesap silindi.");
+                        notify(t(lang, "Hesap silindi.", "Account deleted."));
                         load();
                       }}
                       className="ml-auto inline-flex items-center gap-1 text-sm text-rose-400 hover:bg-rose-500/10 px-2.5 py-1.5 rounded-lg cursor-pointer"
-                      title="Hesabı sil"
-                      aria-label="Hesabı sil"
+                      title={t(lang, "Hesabı sil", "Delete account")}
+                      aria-label={t(lang, "Hesabı sil", "Delete account")}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -614,9 +617,9 @@ export default function AccountsPage({ notify }: Props) {
       {editModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <form onSubmit={saveEditModal} className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
-            <h3 className="text-lg font-semibold text-white">Proxy ve ayarlar · {editModal.name}</h3>
+            <h3 className="text-lg font-semibold text-white">{t(lang, "Proxy ve ayarlar", "Proxy and settings")} · {editModal.name}</h3>
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Proxy adresi (silmek için boş bırak)</label>
+              <label className="block text-xs text-slate-400 mb-1">{t(lang, "Proxy adresi (silmek için boş bırak)", "Proxy address (empty removes it)")}</label>
               <div className="flex gap-2">
                 <input
                   value={editProxy}
@@ -630,14 +633,14 @@ export default function AccountsPage({ notify }: Props) {
                   onClick={() => testProxyUrl(editProxy)}
                   className="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-xl cursor-pointer disabled:opacity-40"
                 >
-                  <Wifi className="w-3.5 h-3.5 text-emerald-400" /> {testingProxy ? "Test ediliyor" : "Proxy’yi test et"}
+                  <Wifi className="w-3.5 h-3.5 text-emerald-400" /> {testingProxy ? t(lang, "Test ediliyor", "Testing") : t(lang, "Proxy’yi test et", "Test proxy")}
                 </button>
               </div>
               {proxyTestRes && (
                 <div className={`text-xs mt-1.5 ${proxyTestRes.ok ? "text-emerald-400" : "text-rose-400"}`}>
                   {proxyTestRes.ok
-                    ? `Proxy çalışıyor${proxyTestRes.latency_ms != null ? ` (${proxyTestRes.latency_ms} ms)` : ""}`
-                    : `Bağlanılamadı: ${proxyTestRes.detail || "nedeni bilinmiyor"}`}
+                    ? t(lang, "Proxy çalışıyor", "Proxy works") + (proxyTestRes.latency_ms != null ? ` (${proxyTestRes.latency_ms} ms)` : "")
+                    : t(lang, "Bağlanılamadı: ", "Could not connect: ") + (proxyTestRes.detail || t(lang, "nedeni bilinmiyor", "unknown reason"))}
                 </div>
               )}
             </div>
@@ -648,7 +651,7 @@ export default function AccountsPage({ notify }: Props) {
                 onChange={(e) => setEditDefault(e.target.checked)}
                 className="accent-sky-500"
               />
-              Varsayılan hesap yap
+              {t(lang, "Varsayılan hesap yap", "Make default account")}
             </label>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -656,10 +659,10 @@ export default function AccountsPage({ notify }: Props) {
                 onClick={() => setEditModal(null)}
                 className="px-4 py-2 text-sm text-slate-400 hover:text-white cursor-pointer"
               >
-                Vazgeç
+                {t(lang, "Vazgeç", "Cancel")}
               </button>
               <button className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-5 py-2 rounded-xl text-sm cursor-pointer">
-                Kaydet
+                {t(lang, "Kaydet", "Save")}
               </button>
             </div>
           </form>
@@ -670,14 +673,14 @@ export default function AccountsPage({ notify }: Props) {
       {showImport && tgApp?.configured && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <form onSubmit={handleImportString} className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4">
-            <h3 className="text-lg font-semibold text-white">Telethon StringSession içe aktar</h3>
+            <h3 className="text-lg font-semibold text-white">{t(lang, "Telethon StringSession içe aktar", "Import a Telethon StringSession")}</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Hesap adı (isteğe bağlı)</label>
+                <label className="block text-xs text-slate-400 mb-1">{t(lang, "Hesap adı (isteğe bağlı)", "Account name (optional)")}</label>
                 <input
                   value={importForm.name}
                   onChange={(e) => setImportForm({ ...importForm, name: e.target.value })}
-                  placeholder="yedek-hesap"
+                  placeholder={t(lang, "yedek-hesap", "backup-account")}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"
                 />
               </div>
@@ -693,7 +696,7 @@ export default function AccountsPage({ notify }: Props) {
                 />
               </div>
               <div className="md:col-span-2">
-                <label className="block text-xs text-slate-400 mb-1">Proxy adresi (isteğe bağlı)</label>
+                <label className="block text-xs text-slate-400 mb-1">{t(lang, "Proxy adresi (isteğe bağlı)", "Proxy address (optional)")}</label>
                 <div className="flex gap-2">
                   <input
                     value={importForm.proxy_url}
@@ -707,7 +710,7 @@ export default function AccountsPage({ notify }: Props) {
                     onClick={() => testProxyUrl(importForm.proxy_url)}
                     className="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-xl cursor-pointer disabled:opacity-40"
                   >
-                    <Wifi className="w-3.5 h-3.5 text-emerald-400" /> Test et
+                    <Wifi className="w-3.5 h-3.5 text-emerald-400" /> {t(lang, "Test et", "Test")}
                   </button>
                 </div>
               </div>
@@ -719,7 +722,7 @@ export default function AccountsPage({ notify }: Props) {
                 onChange={(e) => setImportForm({ ...importForm, is_default: e.target.checked })}
                 className="accent-sky-500"
               />
-              Varsayılan hesap yap
+              {t(lang, "Varsayılan hesap yap", "Make default account")}
             </label>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -727,10 +730,10 @@ export default function AccountsPage({ notify }: Props) {
                 onClick={() => setShowImport(false)}
                 className="px-4 py-2 text-sm text-slate-400 hover:text-white cursor-pointer"
               >
-                Vazgeç
+                {t(lang, "Vazgeç", "Cancel")}
               </button>
               <button className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-5 py-2 rounded-xl text-sm cursor-pointer">
-                İçe aktar
+                {t(lang, "İçe aktar", "Import")}
               </button>
             </div>
           </form>
@@ -745,8 +748,12 @@ export default function AccountsPage({ notify }: Props) {
             <div className="flex items-start gap-2 text-xs bg-amber-950/50 border border-amber-500/30 text-amber-200 rounded-xl p-3">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
               <span>
-                Bu oturum anahtarı hesabına tam erişim verir. Kimseyle paylaşma ve aynı anda iki yerde kullanma; aksi halde Telegram oturumu
-                kapatabilir (<code className="text-amber-300">AuthKeyDuplicatedError</code>).
+                {t(
+                  lang,
+                  "Bu oturum anahtarı hesabına tam erişim verir. Kimseyle paylaşma ve aynı anda iki yerde kullanma; aksi halde Telegram oturumu kapatabilir",
+                  "This session key gives full access to the account. Do not share it or use it in two places at once, or Telegram may end the session"
+                )}{" "}
+                (<code className="text-amber-300">AuthKeyDuplicatedError</code>).
               </span>
             </div>
             <textarea
@@ -761,20 +768,20 @@ export default function AccountsPage({ notify }: Props) {
                 onClick={async () => {
                   try {
                     await navigator.clipboard.writeText(exportModal.value);
-                    notify("Panoya kopyalandı.");
+                    notify(t(lang, "Panoya kopyalandı.", "Copied."));
                   } catch {
-                    notify("Kopyalanamadı. Metni seçip Ctrl+C ile kopyala.", "err");
+                    notify(t(lang, "Kopyalanamadı. Metni seçip Ctrl+C ile kopyala.", "Copy failed. Select the text and press Ctrl+C."), "err");
                   }
                 }}
                 className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-2 rounded-xl text-sm cursor-pointer"
               >
-                <Copy className="w-4 h-4" /> Kopyala
+                <Copy className="w-4 h-4" /> {t(lang, "Kopyala", "Copy")}
               </button>
               <button
                 onClick={() => setExportModal(null)}
                 className="px-4 py-2 text-sm text-slate-400 hover:text-white cursor-pointer"
               >
-                Kapat
+                {t(lang, "Kapat", "Close")}
               </button>
             </div>
           </div>
@@ -785,7 +792,7 @@ export default function AccountsPage({ notify }: Props) {
       {phoneModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
-            <h3 className="text-lg font-semibold text-white">Telefonla giriş · {phoneModal.name}</h3>
+            <h3 className="text-lg font-semibold text-white">{t(lang, "Telefonla giriş", "Phone sign-in")} · {phoneModal.name}</h3>
             {!codeSent ? (
               <>
                 <input
@@ -796,10 +803,10 @@ export default function AccountsPage({ notify }: Props) {
                 />
                 <div className="flex justify-end gap-2">
                   <button onClick={() => setPhoneModal(null)} className="px-4 py-2 text-sm text-slate-400 cursor-pointer">
-                    Kapat
+                    {t(lang, "Kapat", "Close")}
                   </button>
                   <button onClick={startPhone} className="bg-sky-500 text-slate-950 font-semibold px-4 py-2 rounded-xl text-sm cursor-pointer">
-                    Kodu gönder
+                    {t(lang, "Kodu gönder", "Send code")}
                   </button>
                 </div>
               </>
@@ -807,7 +814,7 @@ export default function AccountsPage({ notify }: Props) {
               <>
                 {!needs2fa && (
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1">Telegram’dan gelen kod</label>
+                    <label className="block text-xs text-slate-400 mb-1">{t(lang, "Telegram’dan gelen kod", "Code from Telegram")}</label>
                     <input
                       value={codeInput}
                       onChange={(e) => setCodeInput(e.target.value)}
@@ -818,22 +825,22 @@ export default function AccountsPage({ notify }: Props) {
                 )}
                 {needs2fa && (
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1">İki adımlı doğrulama parolası</label>
+                    <label className="block text-xs text-slate-400 mb-1">{t(lang, "İki adımlı doğrulama parolası", "Two-step verification password")}</label>
                     <input
                       type="password"
                       value={passwordInput}
                       onChange={(e) => setPasswordInput(e.target.value)}
-                      placeholder="Bulut parolan"
+                      placeholder={t(lang, "Bulut parolan", "Cloud password")}
                       className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
                     />
                   </div>
                 )}
                 <div className="flex justify-end gap-2">
                   <button onClick={() => setPhoneModal(null)} className="px-4 py-2 text-sm text-slate-400 cursor-pointer">
-                    Kapat
+                    {t(lang, "Kapat", "Close")}
                   </button>
                   <button onClick={verifyPhone} className="bg-emerald-500 text-slate-950 font-semibold px-4 py-2 rounded-xl text-sm cursor-pointer">
-                    Doğrula
+                    {t(lang, "Doğrula", "Verify")}
                   </button>
                 </div>
               </>
@@ -846,40 +853,40 @@ export default function AccountsPage({ notify }: Props) {
       {qrModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-6 text-center space-y-4">
-            <h3 className="text-lg font-semibold text-white">QR kodla giriş · {qrModal.acc.name}</h3>
+            <h3 className="text-lg font-semibold text-white">{t(lang, "QR kodla giriş", "QR sign-in")} · {qrModal.acc.name}</h3>
             <p className="text-xs text-slate-400">
-              Telefonda Telegram’ı aç, Ayarlar, Cihazlar, Masaüstü cihaz bağla yolunu izleyip bu kodu okut.
+              {t(lang, "Telefonda Telegram’ı aç, Ayarlar, Cihazlar, Masaüstü cihaz bağla yolunu izleyip bu kodu okut.", "On your phone open Telegram, go to Settings → Devices → Link Desktop Device and scan this code.")}
             </p>
             {qrModal.status === "authorized" ? (
               <div className="py-6 text-emerald-400 flex flex-col items-center gap-2">
                 <ShieldCheck className="w-12 h-12" />
-                <span className="font-semibold">Hesap bağlandı</span>
+                <span className="font-semibold">{t(lang, "Hesap bağlandı", "Account connected")}</span>
               </div>
             ) : qrModal.status === "error" ? (
               <div className="py-4 px-3 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs space-y-2">
                 <AlertTriangle className="w-8 h-8 mx-auto text-rose-400" />
-                <div className="font-semibold">QR kodla giriş başarısız</div>
-                <div className="break-words">{qrModal.error || "Bilinmeyen bir hata oluştu. Tekrar dene."}</div>
+                <div className="font-semibold">{t(lang, "QR kodla giriş başarısız", "QR sign-in failed")}</div>
+                <div className="break-words">{qrModal.error || t(lang, "Bilinmeyen bir hata oluştu. Tekrar dene.", "Something went wrong. Try again.")}</div>
                 <button
                   onClick={() => startQr(qrModal.acc)}
                   className="mt-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-1.5 rounded-lg text-xs cursor-pointer"
                 >
-                  Tekrar dene
+                  {t(lang, "Tekrar dene", "Try again")}
                 </button>
               </div>
             ) : qrModal.status === "expired" ? (
               <div className="py-4 px-3 rounded-xl bg-amber-950/40 border border-amber-500/30 text-amber-200 text-xs space-y-2">
-                <div>QR kodun süresi doldu.</div>
+                <div>{t(lang, "QR kodun süresi doldu.", "The QR code expired.")}</div>
                 <button
                   onClick={() => startQr(qrModal.acc)}
                   className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-1.5 rounded-lg text-xs cursor-pointer"
                 >
-                  Yeni QR kod al
+                  {t(lang, "Yeni QR kod al", "Get a new QR code")}
                 </button>
               </div>
             ) : qrModal.needs2fa ? (
               <div className="space-y-3 text-left">
-                <label className="block text-xs text-slate-400">İki adımlı doğrulama parolası</label>
+                <label className="block text-xs text-slate-400">{t(lang, "İki adımlı doğrulama parolası", "Two-step verification password")}</label>
                 <input
                   type="password"
                   value={qrPass}
@@ -887,7 +894,7 @@ export default function AccountsPage({ notify }: Props) {
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
                 />
                 <button onClick={submitQr2fa} className="w-full bg-emerald-500 text-slate-950 font-semibold py-2 rounded-xl text-sm cursor-pointer">
-                  Doğrulamayı tamamla
+                  {t(lang, "Doğrulamayı tamamla", "Finish verification")}
                 </button>
               </div>
             ) : (
@@ -895,9 +902,9 @@ export default function AccountsPage({ notify }: Props) {
                 <img src={qrModal.img} alt="Telegram QR" className="w-56 h-56" />
               </div>
             )}
-            <div className="text-xs text-slate-400">Durum: {qrModal.status}</div>
+            <div className="text-xs text-slate-400">{t(lang, "Durum", "Status")}: {qrModal.status}</div>
             <button onClick={() => setQrModal(null)} className="text-sm text-slate-400 hover:text-white cursor-pointer">
-              Kapat
+              {t(lang, "Kapat", "Close")}
             </button>
           </div>
         </div>

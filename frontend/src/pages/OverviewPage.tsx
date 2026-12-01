@@ -206,7 +206,7 @@ export default function OverviewPage({ onNavigate, notify, refreshTick, lang = "
             id="quick-target"
             value={quickTarget}
             onChange={(e) => setQuickTarget(e.target.value)}
-            placeholder="t.me/kanaladi  veya  @kanaladi"
+            placeholder={t(lang, "t.me/kanaladi  veya  @kanaladi", "t.me/channelname  or  @channelname")}
             autoComplete="off"
             spellCheck={false}
             className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-3.5 text-lg text-white focus:outline-none focus:border-sky-500 focus:ring-4 focus:ring-sky-500/10"

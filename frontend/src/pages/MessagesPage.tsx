@@ -57,7 +57,7 @@ function Highlighted({ text, terms }: { text: string; terms: string[] }) {
   );
 }
 
-function renderInlineMedia(m: MessageItem) {
+function renderInlineMedia(m: MessageItem, lang: Lang) {
   if (!m.media_id || !m.media_local_path) return null;
   const url = authUrl(`/api/media/${m.media_id}/file`);
   const mt = m.media_type;
@@ -108,7 +108,7 @@ function renderInlineMedia(m: MessageItem) {
       className="inline-flex items-center gap-2 text-sm border border-slate-700 bg-slate-900 hover:bg-slate-800 text-sky-400 px-3 py-2 rounded-xl transition"
     >
       <FileText className="w-4 h-4 shrink-0" />
-      <span className="truncate max-w-xs">{m.media_file_name || "Dosyayı indir"}</span>
+      <span className="truncate max-w-xs">{m.media_file_name || t(lang, "Dosyayı indir", "Download file")}</span>
       {m.media_file_size ? <span className="text-slate-500">({formatBytes(m.media_file_size)})</span> : null}
       <Download className="w-3.5 h-3.5 shrink-0" />
     </a>
@@ -627,7 +627,7 @@ export default function MessagesPage({ initialFilters, notify, lang = "tr" }: Pr
                 )}
 
                 {/* Inline Media Previews (Photo, Video, Video Note, Animation, Voice/Audio, Document) */}
-                {renderInlineMedia(m)}
+                {renderInlineMedia(m, lang)}
 
                 {/* Geo / Venue Card */}
                 {geo && (geo.lat != null || geo.long != null) && (
@@ -853,7 +853,7 @@ export default function MessagesPage({ initialFilters, notify, lang = "tr" }: Pr
                           {tm.text}
                         </div>
                       )}
-                      {renderInlineMedia(tm)}
+                      {renderInlineMedia(tm, lang)}
                     </div>
                   );
                 })

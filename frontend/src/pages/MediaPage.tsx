@@ -10,24 +10,26 @@ import {
   Video,
 } from "lucide-react";
 import { apiFetch, authUrl, ChatItem, formatBytes, formatDate, MediaItem } from "../api";
+import { Lang, t } from "../i18n";
 
 interface Props {
   notify: (msg: string, tone?: "ok" | "err") => void;
+  lang?: Lang;
 }
 
-const MEDIA_TABS: [string, string][] = [
-  ["", "Tümü"],
-  ["photo", "Fotoğraf"],
-  ["video", "Video"],
-  ["video_note", "Video mesajı"],
-  ["animation", "GIF"],
-  ["sticker", "Çıkartma"],
-  ["document", "Belge"],
-  ["voice", "Ses kaydı"],
-  ["audio", "Müzik"],
+const MEDIA_TABS: [string, string, string][] = [
+  ["", "Tümü", "All"],
+  ["photo", "Fotoğraf", "Photos"],
+  ["video", "Video", "Videos"],
+  ["video_note", "Video mesajı", "Video notes"],
+  ["animation", "GIF", "GIFs"],
+  ["sticker", "Çıkartma", "Stickers"],
+  ["document", "Belge", "Documents"],
+  ["voice", "Ses kaydı", "Voice"],
+  ["audio", "Müzik", "Audio"],
 ];
 
-export default function MediaPage({ notify }: Props) {
+export default function MediaPage({ notify, lang = "tr" }: Props) {
   const [items, setItems] = useState<MediaItem[]>([]);
   const [total, setTotal] = useState(0);
   const [chats, setChats] = useState<ChatItem[]>([]);
@@ -74,10 +76,10 @@ export default function MediaPage({ notify }: Props) {
             setChatId(e.target.value);
             setPage(0);
           }}
-          aria-label="Kanal"
+          aria-label={t(lang, "Kanal", "Channel")}
           className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
         >
-          <option value="">Tüm kanallar</option>
+          <option value="">{t(lang, "Tüm kanallar", "All channels")}</option>
           {chats.map((c) => (
             <option key={c.id} value={c.id}>
               {c.title}
@@ -85,7 +87,7 @@ export default function MediaPage({ notify }: Props) {
           ))}
         </select>
         <div className="flex flex-wrap gap-x-3 gap-y-1">
-          {MEDIA_TABS.map(([val, lbl]) => (
+          {MEDIA_TABS.map(([val, lblTr, lblEn]) => (
             <button
               key={val}
               onClick={() => {
@@ -98,7 +100,7 @@ export default function MediaPage({ notify }: Props) {
                   : "border-transparent text-slate-400 hover:text-white"
               }`}
             >
-              {lbl}
+              {t(lang, lblTr, lblEn)}
             </button>
           ))}
         </div>
@@ -112,18 +114,22 @@ export default function MediaPage({ notify }: Props) {
             }}
             className="accent-sky-500"
           />
-          İndirilmemiş dosyaları da göster
+          {t(lang, "İndirilmemiş dosyaları da göster", "Include files not downloaded")}
         </label>
         <span className="ml-auto text-sm text-slate-400">
-          {total.toLocaleString("tr-TR")} {showUndownloaded ? "medya dosyası" : "indirilmiş dosya"}
+          {total.toLocaleString("tr-TR")} {showUndownloaded ? t(lang, "medya dosyası", "media files") : t(lang, "indirilmiş dosya", "downloaded files")}
         </span>
       </div>
 
       {items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-700 p-12 text-center text-slate-500 text-sm">
           {showUndownloaded
-            ? "Bu filtreyle eşleşen medya yok. Başka bir kanal veya tür seç."
-            : "İndirilmiş medya yok. Arşivlerken medyayı da indir ya da \"İndirilmemiş dosyaları da göster\" kutusunu işaretle."}
+            ? t(lang, "Bu filtreyle eşleşen medya yok. Başka bir kanal veya tür seç.", "No media matches this filter. Try another channel or type.")
+            : t(
+                lang,
+                "İndirilmiş medya yok. Arşivlerken medyayı da indir ya da \"İndirilmemiş dosyaları da göster\" kutusunu işaretle.",
+                "Nothing downloaded yet. Turn on media download when archiving, or tick \"Include files not downloaded\"."
+              )}
         </div>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
@@ -163,7 +169,7 @@ export default function MediaPage({ notify }: Props) {
                   </span>
                   {!isDownloaded && (
                     <span className="absolute top-2 right-2 text-[11px] font-medium bg-slate-950/80 text-amber-400 px-2 py-0.5 rounded">
-                      İndirilmedi
+                      {t(lang, "İndirilmedi", "Not downloaded")}
                     </span>
                   )}
                 </div>
@@ -182,10 +188,10 @@ export default function MediaPage({ notify }: Props) {
                         download={m.file_name}
                         className="text-sky-400 hover:text-sky-300 inline-flex items-center gap-1"
                       >
-                        <Download className="w-3.5 h-3.5" /> İndir
+                        <Download className="w-3.5 h-3.5" /> {t(lang, "İndir", "Download")}
                       </a>
                     ) : (
-                      <span className="text-slate-500">İndirilmedi</span>
+                      <span className="text-slate-500">{t(lang, "İndirilmedi", "Not downloaded")}</span>
                     )}
                   </div>
                 </div>
@@ -199,7 +205,7 @@ export default function MediaPage({ notify }: Props) {
       {total > limit && (
         <div className="flex items-center justify-between pt-2">
           <span className="text-sm text-slate-400">
-            Sayfa {page + 1} / {totalPages}
+            {t(lang, "Sayfa", "Page")} {page + 1} / {totalPages}
           </span>
           <div className="flex gap-2">
             <button
@@ -207,14 +213,14 @@ export default function MediaPage({ notify }: Props) {
               onClick={() => setPage((p) => Math.max(0, p - 1))}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white disabled:opacity-40 cursor-pointer"
             >
-              <ChevronLeft className="w-4 h-4" /> Önceki
+              <ChevronLeft className="w-4 h-4" /> {t(lang, "Önceki", "Previous")}
             </button>
             <button
               disabled={(page + 1) * limit >= total}
               onClick={() => setPage((p) => p + 1)}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white disabled:opacity-40 cursor-pointer"
             >
-              Sonraki <ChevronRight className="w-4 h-4" />
+              {t(lang, "Sonraki", "Next")} <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -235,7 +241,7 @@ export default function MediaPage({ notify }: Props) {
                 {lightbox.file_name}
               </div>
               <button onClick={() => setLightbox(null)} className="text-slate-400 hover:text-white text-sm cursor-pointer">
-                Kapat
+                {t(lang, "Kapat", "Close")}
               </button>
             </div>
             <div className="bg-slate-950 rounded-xl p-2 flex items-center justify-center max-h-[65vh] overflow-auto">
@@ -267,7 +273,7 @@ export default function MediaPage({ notify }: Props) {
                   download={lightbox.file_name}
                   className="bg-sky-500 text-slate-950 font-semibold px-4 py-2 rounded-xl text-sm"
                 >
-                  Dosyayı indir ({formatBytes(lightbox.file_size)})
+                  {t(lang, "Dosyayı indir", "Download file")} ({formatBytes(lightbox.file_size)})
                 </a>
               )}
             </div>
@@ -281,7 +287,7 @@ export default function MediaPage({ notify }: Props) {
                 download={lightbox.file_name}
                 className="text-sky-400 hover:underline"
               >
-                İndir
+                {t(lang, "İndir", "Download")}
               </a>
             </div>
           </div>
